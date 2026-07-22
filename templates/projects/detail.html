@@ -16,7 +16,10 @@
 </div>
 
 <div class="card">
-  {% if project.description %}<p>{{ project.description }}</p>{% endif %}
+  {% if project.description %}
+  <div class="md md-view" id="project-desc">{{ project.description }}</div>
+  <hr style="border:none;border-top:1px dashed var(--border);margin:1rem 0">
+  {% endif %}
   <p>
     {% if project.status == 'active' %}<span class="badge badge-success">فعال</span>
     {% elif project.status == 'completed' %}<span class="badge badge-muted">تمام‌شده</span>
@@ -147,4 +150,15 @@
   <p class="empty">تصویری اضافه نشده است.</p>
   {% endif %}
 </div>
+
+<script src="{{ url_for('static', filename='js/marked.min.js') }}"></script>
+<script>
+  // رندر توضیحات پروژه به‌صورت Markdown
+  (function () {
+    var el = document.getElementById('project-desc');
+    if (el && window.marked && marked.parse) {
+      el.innerHTML = marked.parse(el.textContent);
+    }
+  })();
+</script>
 {% endblock %}

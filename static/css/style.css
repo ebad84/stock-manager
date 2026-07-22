@@ -357,3 +357,158 @@ footer {
   font-size: .85rem;
   padding: 1.5rem;
 }
+
+/* ==========================================================================
+   Markdown — ویرایشگر با پیش‌نمایش زنده و نمایش رندرشده
+   ========================================================================== */
+
+/* چیدمان دو بخشی ویرایشگر + پیش‌نمایش */
+.md-editor {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  align-items: stretch;
+}
+@media (max-width: 760px) { .md-editor { grid-template-columns: 1fr; } }
+
+.md-pane {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #fff;
+  min-height: 260px;
+}
+.md-pane-head {
+  background: var(--th-bg);
+  border-bottom: 1px solid var(--border);
+  padding: .35rem .8rem;
+  font-size: .8rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  letter-spacing: .02em;
+}
+.md-pane textarea {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  flex: 1;
+  min-height: 230px;
+  resize: vertical;
+  line-height: 1.8;
+  font-size: .95rem;
+}
+.md-pane textarea:focus { box-shadow: none; }
+
+.md-preview {
+  padding: .8rem 1rem;
+  overflow-y: auto;
+  max-height: 420px;
+  min-height: 230px;
+  background: #fffdf9;
+}
+
+/* تایپوگرافی محتوای Markdown (هم پیش‌نمایش و هم صفحهٔ جزئیات) */
+.md { line-height: 1.9; word-wrap: break-word; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 {
+  color: var(--accent-hover);
+  line-height: 1.4;
+  margin: 1.2em 0 .5em;
+  font-weight: 700;
+}
+.md h1 {
+  font-size: 1.5rem;
+  padding-bottom: .3rem;
+  border-bottom: 2px solid var(--accent-soft);
+}
+.md h2 {
+  font-size: 1.25rem;
+  padding-bottom: .25rem;
+  border-bottom: 1px solid var(--border);
+}
+.md h3 { font-size: 1.1rem; }
+.md h4 { font-size: 1rem; }
+
+.md p { margin: .6em 0; }
+
+.md a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: var(--accent-soft);
+  text-underline-offset: 3px;
+}
+.md a:hover { color: var(--accent-hover); }
+
+.md ul, .md ol { margin: .6em 0; padding-right: 1.6em; padding-left: 0; }
+.md li { margin: .25em 0; }
+.md li::marker { color: var(--accent); }
+
+.md blockquote {
+  margin: .8em 0;
+  padding: .5rem 1rem;
+  border-right: 4px solid var(--accent-soft);
+  background: #f3ecdf;
+  border-radius: 0 4px 4px 0;
+  color: var(--text-muted);
+}
+.md blockquote p { margin: .2em 0; }
+
+.md code {
+  font-family: 'Courier New', monospace;
+  background: #efe7d7;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: .1em .35em;
+  font-size: .85em;
+  direction: ltr;
+  display: inline-block;
+}
+.md pre {
+  background: #3d2b1f;
+  color: #f5f0e8;
+  border-radius: 6px;
+  padding: .9rem 1.1rem;
+  overflow-x: auto;
+  direction: ltr;
+  text-align: left;
+  margin: .8em 0;
+}
+.md pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font-size: .85rem;
+  display: block;
+}
+
+.md table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: .8em 0;
+  font-size: .9rem;
+}
+.md table th, .md table td {
+  border: 1px solid var(--border);
+  padding: .4rem .7rem;
+}
+.md table th { background: var(--th-bg); }
+
+.md hr {
+  border: none;
+  border-top: 1px dashed var(--border);
+  margin: 1.2em 0;
+}
+
+.md img {
+  max-width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+
+/* نمایش رندرشده در صفحهٔ جزئیات پروژه */
+.md-view { margin-bottom: .5rem; }
