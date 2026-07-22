@@ -1,0 +1,85 @@
+{% extends 'base.html' %}
+{% block title %}داشبورد — مدیریت قطعات{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>🏠 داشبورد</h1>
+  <a href="{{ url_for('part_new') }}" class="btn">+ افزودن قطعه</a>
+</div>
+
+<div class="stat-grid">
+  <div class="stat-card">
+    <span class="num">{{ stats.part_types }}</span>
+    <span class="label">انواع قطعات</span>
+  </div>
+  <div class="stat-card">
+    <span class="num">{{ stats.total_items }}</span>
+    <span class="label">کل آیتم‌های انبار</span>
+  </div>
+  <div class="stat-card">
+    <span class="num">{{ stats.active_projects }}</span>
+    <span class="label">پروژه‌های فعال</span>
+  </div>
+  <div class="stat-card">
+    <span class="num">{{ stats.ideas }}</span>
+    <span class="label">ایده‌ها</span>
+  </div>
+  <div class="stat-card">
+    <span class="num">{{ '{:,.0f}'.format(stats.inventory_value) }}</span>
+    <span class="label">ارزش تخمینی موجودی</span>
+  </div>
+</div>
+
+<div class="two-col">
+  <div class="card">
+    <h2>۵ قطعهٔ اخیر</h2>
+    {% if latest_parts %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>قطعه</th><th>فروشنده</th><th>آزاد / کل</th></tr>
+        </thead>
+        <tbody>
+          {% for part in latest_parts %}
+          <tr>
+            <td>
+              <a href="{{ url_for('part_detail', id=part.id) }}">
+                <img class="thumb" src="{{ part.image_path | thumbnail }}" alt="">
+                {{ part.name }}
+              </a>
+            </td>
+            <td>{{ part.vendor or '—' }}</td>
+            <td>{{ part.quantity_free }} / {{ part.quantity_total }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty">هنوز قطعه‌ای اضافه نشده است.</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h2>پروژه‌های فعال</h2>
+    {% if active_projects %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>نام پروژه</th><th>شروع</th></tr>
+        </thead>
+        <tbody>
+          {% for project in active_projects %}
+          <tr>
+            <td><a href="{{ url_for('project_detail', id=project.id) }}">{{ project.name }}</a></td>
+            <td>{{ project.started_at or '—' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty">پروژهٔ فعالی وجود ندارد.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

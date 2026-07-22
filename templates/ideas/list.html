@@ -1,0 +1,45 @@
+{% extends 'base.html' %}
+{% block title %}ایده‌ها — مدیریت قطعات{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>💡 ایده‌ها</h1>
+  <a href="{{ url_for('idea_new') }}" class="btn">+ ایدهٔ جدید</a>
+</div>
+
+<div class="card">
+  {% if ideas %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>عنوان</th><th>وضعیت</th><th>هزینهٔ تخمینی</th><th>تاریخ</th><th>عملیات</th></tr>
+      </thead>
+      <tbody>
+        {% for idea in ideas %}
+        <tr>
+          <td><a href="{{ url_for('idea_detail', id=idea.id) }}">{{ idea.title }}</a></td>
+          <td>
+            {% if idea.converted_to_project_id %}
+            <span class="badge badge-success">تبدیل‌شده به پروژه</span>
+            {% else %}
+            <span class="badge badge-muted">ایده</span>
+            {% endif %}
+          </td>
+          <td>{{ '{:,.0f}'.format(idea_costs[idea.id]) }}</td>
+          <td>{{ idea.created_at.strftime('%Y-%m-%d') }}</td>
+          <td>
+            <a href="{{ url_for('idea_edit', id=idea.id) }}" class="btn btn-small btn-outline">ویرایش</a>
+            <form method="post" action="{{ url_for('idea_delete', id=idea.id) }}" style="display:inline"
+                  onsubmit="return confirm('آیا از حذف این ایده مطمئن هستید؟')">
+              <button type="submit" class="btn btn-small btn-danger">حذف</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">هنوز ایده‌ای ثبت نشده است.</p>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,81 @@
+{% extends 'base.html' %}
+{% block title %}{{ part.name }} — مدیریت قطعات{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>📦 {{ part.name }}</h1>
+  <div>
+    <a href="{{ url_for('part_edit', id=part.id) }}" class="btn btn-outline">ویرایش</a>
+    <form method="post" action="{{ url_for('part_delete', id=part.id) }}" style="display:inline"
+          onsubmit="return confirm('آیا از حذف این قطعه مطمئن هستید؟')">
+      <button type="submit" class="btn btn-danger">حذف</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="detail-grid">
+    <div>
+      <img class="detail-image" src="{{ part.image_path | full_image }}" alt="{{ part.name }}">
+
+      <form method="post" action="{{ url_for('part_extract_image', id=part.id) }}" style="margin-top:.8rem">
+        <div class="form-group">
+          <label for="url">استخراج تصویر از لینک</label>
+          <input type="url" id="url" name="url" placeholder="{{ part.link or 'https://…' }}">
+        </div>
+        <button type="submit" class="btn btn-small">استخراج تصویر</button>
+      </form>
+    </div>
+
+    <div>
+      <ul class="info-list">
+        <li><span class="key">نام</span><span class="val">{{ part.name }}</span></li>
+        <li><span class="key">توضیحات</span><span class="val">{{ part.description or '—' }}</span></li>
+        <li><span class="key">فروشنده</span><span class="val">{{ part.vendor or '—' }}</span></li>
+        <li><span class="key">تاریخ خرید</span><span class="val">{{ part.purchase_date or '—' }}</span></li>
+        <li><span class="key">قیمت خرید</span><span class="val">{{ '{:,.0f}'.format(part.price or 0) }}</span></li>
+        <li><span class="key">تعداد کل</span><span class="val">{{ part.quantity_total }}</span></li>
+        <li><span class="key">آزاد</span><span class="val">{{ part.quantity_free }}</span></li>
+        <li><span class="key">در استفاده</span><span class="val">{{ part.quantity_in_use }}</span></li>
+        <li><span class="key">لینک خرید</span>
+          <span class="val">
+            {% if part.link %}<a href="{{ part.link }}" target="_blank" rel="noopener">مشاهدهٔ لینک</a>
+            {% else %}—{% endif %}
+          </span>
+        </li>
+        <li><span class="key">تگ‌ها</span>
+          <span class="val">
+            {% for tag in part.tags %}
+            <span class="badge" style="background:{{ tag.color }}">{{ tag.name }}</span>
+            {% else %}—{% endfor %}
+          </span>
+        </li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>پروژه‌هایی که این قطعه در آن‌ها استفاده شده</h2>
+  {% if usages %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>نام پروژه</th><th>تعداد استفاده‌شده</th><th>تاریخ</th><th>یادداشت</th></tr>
+      </thead>
+      <tbody>
+        {% for pp in usages %}
+        <tr>
+          <td><a href="{{ url_for('project_detail', id=pp.project_id) }}">{{ pp.project.name }}</a></td>
+          <td>{{ pp.quantity_used }}</td>
+          <td>{{ pp.date_assigned or '—' }}</td>
+          <td>{{ pp.notes or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">این قطعه هنوز در هیچ پروژه‌ای استفاده نشده است.</p>
+  {% endif %}
+</div>
+{% endblock %}

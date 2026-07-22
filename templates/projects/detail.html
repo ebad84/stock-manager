@@ -1,0 +1,109 @@
+{% extends 'base.html' %}
+{% block title %}{{ project.name }} — مدیریت قطعات{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>🔬 {{ project.name }}</h1>
+  <div>
+    <a href="{{ url_for('project_edit', id=project.id) }}" class="btn btn-outline">ویرایش</a>
+    <form method="post" action="{{ url_for('project_delete', id=project.id) }}" style="display:inline"
+          onsubmit="return confirm('آیا از حذف این پروژه مطمئن هستید؟')">
+      <button type="submit" class="btn btn-danger">حذف</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="summary-box">
+    <div class="item">
+      <span class="num">
+        {% if project.status == 'active' %}فعال
+        {% elif project.status == 'completed' %}تمام‌شده
+        {% elif project.status == 'paused' %}متوقف
+        {% else %}{{ project.status }}{% endif %}
+      </span>
+      <span class="label">وضعیت</span>
+    </div>
+    <div class="item">
+      <span class="num">{{ project_parts | length }}</span>
+      <span class="label">تعداد قطعات</span>
+    </div>
+    <div class="item">
+      <span class="num">{{ '{:,.0f}'.format(total_cost) }}</span>
+      <span class="label">هزینهٔ کل پروژه</span>
+    </div>
+  </div>
+  {% if project.description %}
+  <p style="margin-top:1rem">{{ project.description }}</p>
+  {% endif %}
+  <p class="muted small">
+    شروع: {{ project.started_at or '—' }} | پایان: {{ project.completed_at or '—' }}
+  </p>
+</div>
+
+<div class="card">
+  <h2>افزودن قطعه به پروژه</h2>
+  {% if all_parts %}
+  <form method="post" action="{{ url_for('project_add_part', id=project.id) }}">
+    <div class="form-row">
+      <div class="form-group">
+        <label for="part_id">قطعه</label>
+        <select id="part_id" name="part_id" required>
+          <option value="">— انتخاب کنید —</option>
+          {% for p in all_parts %}
+          <option value="{{ p.id }}">{{ p.name }} (آزاد: {{ p.quantity_free }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="quantity_used">تعداد</label>
+        <input type="number" id="quantity_used" name="quantity_used" min="1" value="1" required>
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="date_assigned">تاریخ اختصاص</label>
+        <input type="text" id="date_assigned" name="date_assigned" placeholder="مثلاً 1403/02/15">
+      </div>
+      <div class="form-group">
+        <label for="notes">یادداشت</label>
+        <input type="text" id="notes" name="notes">
+      </div>
+    </div>
+    <button type="submit" class="btn">افزودن به پروژه</button>
+  </form>
+  {% else %}
+  <p class="empty">ابتدا یک قطعه به انبار اضافه کنید.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>قطعات پروژه</h2>
+  {% if project_parts %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>نام قطعه</th><th>تعداد</th><th>تاریخ اختصاص</th><th>یادداشت</th><th>عملیات</th></tr>
+      </thead>
+      <tbody>
+        {% for pp in project_parts %}
+        <tr>
+          <td><a href="{{ url_for('part_detail', id=pp.part_id) }}">{{ pp.part.name }}</a></td>
+          <td>{{ pp.quantity_used }}</td>
+          <td>{{ pp.date_assigned or '—' }}</td>
+          <td>{{ pp.notes or '—' }}</td>
+          <td>
+            <form method="post" action="{{ url_for('project_remove_part', id=project.id, pp_id=pp.id) }}"
+                  onsubmit="return confirm('این قطعه از پروژه حذف شود؟')">
+              <button type="submit" class="btn btn-small btn-danger">حذف</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">هنوز قطعه‌ای به این پروژه اضافه نشده است.</p>
+  {% endif %}
+</div>
+{% endblock %}

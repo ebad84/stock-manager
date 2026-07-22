@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+{% block title %}{{ 'ویرایش ایده' if idea else 'ایدهٔ جدید' }} — مدیریت قطعات{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ '✏️ ویرایش ایده' if idea else '➕ ایدهٔ جدید' }}</h1>
+</div>
+
+<div class="card">
+  <form method="post"
+        action="{{ url_for('idea_edit', id=idea.id) if idea else url_for('idea_new') }}">
+
+    <div class="form-group">
+      <label for="title">عنوان *</label>
+      <input type="text" id="title" name="title" required value="{{ idea.title if idea else '' }}">
+    </div>
+
+    <div class="form-group">
+      <label for="description">توضیحات</label>
+      <textarea id="description" name="description">{{ idea.description if idea else '' }}</textarea>
+    </div>
+
+    <button type="submit" class="btn">{{ 'ذخیرهٔ تغییرات' if idea else 'ثبت ایده' }}</button>
+    <a href="{{ url_for('ideas_list') }}" class="btn btn-outline">انصراف</a>
+  </form>
+</div>
+{% endblock %}

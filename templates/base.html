@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}مدیریت قطعات الکترونیکی{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <nav>
+    <span class="brand">🔌 انبار قطعات</span>
+    <a href="{{ url_for('dashboard') }}"
+       class="{{ 'active' if request.endpoint == 'dashboard' }}">داشبورد</a>
+    <a href="{{ url_for('parts_list') }}"
+       class="{{ 'active' if request.endpoint and request.endpoint.startswith('part') }}">قطعات</a>
+    <a href="{{ url_for('tags_list') }}"
+       class="{{ 'active' if request.endpoint and request.endpoint.startswith('tag') }}">تگ‌ها</a>
+    <a href="{{ url_for('projects_list') }}"
+       class="{{ 'active' if request.endpoint and request.endpoint.startswith('project') }}">پروژه‌ها</a>
+    <a href="{{ url_for('ideas_list') }}"
+       class="{{ 'active' if request.endpoint and request.endpoint.startswith('idea') }}">ایده‌ها</a>
+  </nav>
+
+  <div class="container">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, message in messages %}
+          <div class="flash-{{ category }}">{{ message }}</div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    {% block content %}{% endblock %}
+  </div>
+
+  <footer>اپلیکیشن مدیریت قطعات الکترونیکی — ساخته‌شده با Flask</footer>
+</body>
+</html>

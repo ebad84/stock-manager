@@ -1,0 +1,49 @@
+{% extends 'base.html' %}
+{% block title %}{{ 'ویرایش پروژه' if project else 'پروژهٔ جدید' }} — مدیریت قطعات{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ '✏️ ویرایش پروژه' if project else '➕ پروژهٔ جدید' }}</h1>
+</div>
+
+<div class="card">
+  <form method="post"
+        action="{{ url_for('project_edit', id=project.id) if project else url_for('project_new') }}">
+
+    <div class="form-group">
+      <label for="name">نام پروژه *</label>
+      <input type="text" id="name" name="name" required value="{{ project.name if project else '' }}">
+    </div>
+
+    <div class="form-group">
+      <label for="description">توضیحات</label>
+      <textarea id="description" name="description">{{ project.description if project else '' }}</textarea>
+    </div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label for="status">وضعیت</label>
+        <select id="status" name="status">
+          {% set cur = project.status if project else 'active' %}
+          <option value="active" {{ 'selected' if cur == 'active' }}>فعال</option>
+          <option value="paused" {{ 'selected' if cur == 'paused' }}>متوقف</option>
+          <option value="completed" {{ 'selected' if cur == 'completed' }}>تمام‌شده</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="started_at">تاریخ شروع</label>
+        <input type="text" id="started_at" name="started_at"
+               placeholder="مثلاً 1403/02/15" value="{{ project.started_at if project else '' }}">
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label for="completed_at">تاریخ اتمام</label>
+      <input type="text" id="completed_at" name="completed_at"
+             placeholder="مثلاً 1403/03/15" value="{{ project.completed_at if project else '' }}">
+    </div>
+
+    <button type="submit" class="btn">{{ 'ذخیرهٔ تغییرات' if project else 'ساخت پروژه' }}</button>
+    <a href="{{ url_for('projects_list') }}" class="btn btn-outline">انصراف</a>
+  </form>
+</div>
+{% endblock %}
