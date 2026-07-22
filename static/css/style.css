@@ -619,3 +619,38 @@ footer {
 
 /* گروه دکمه‌های ناوبری سال/ماه در سربرگ تقویم */
 .jpicker-nav-group { display: inline-flex; gap: 3px; }
+
+/* ==========================================================================
+   نمای انتخاب ماه و سال در تقویم جلالی
+   ========================================================================== */
+/* عنوان کلیک‌پذیر (رفتن به نمای ماه/سال) */
+.jpicker-title {
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+  padding: .3rem .5rem;
+  border-radius: 4px;
+}
+button.jpicker-title:hover { background: var(--th-bg); }
+.jpicker-title-static { cursor: default; }
+
+/* شبکهٔ ماه (۳ ستون) و سال (۳ ستون) */
+.jpicker-month-grid, .jpicker-year-grid {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.jpicker-month, .jpicker-year {
+  padding: .65rem .2rem;
+  border: none;
+  background: none;
+  border-radius: 5px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: .85rem;
+  color: var(--text);
+  transition: background .12s;
+}
+.jpicker-month:hover, .jpicker-year:hover { background: var(--accent-soft); color: #fff; }
+.jpicker-month.today, .jpicker-year.today { border: 1px solid var(--accent); font-weight: 700; }
+.jpicker-month.selected, .jpicker-year.selected { background: var(--accent); color: #fff; font-weight: 700; }
