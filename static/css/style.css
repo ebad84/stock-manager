@@ -616,3 +616,6 @@ footer {
   unicode-bidi: plaintext;
   text-align: start;
 }
+
+/* گروه دکمه‌های ناوبری سال/ماه در سربرگ تقویم */
+.jpicker-nav-group { display: inline-flex; gap: 3px; }

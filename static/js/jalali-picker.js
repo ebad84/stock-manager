@@ -74,6 +74,17 @@
     var view = parseValue(input.value) || todayJalali();
     var selected = parseValue(input.value);
 
+    function changeMonth(delta) {
+      var jm = view.jm + delta;
+      var jy = view.jy;
+      if (jm > 12) { jm = 1; jy += 1; }
+      if (jm < 1) { jm = 12; jy -= 1; }
+      view = { jy: jy, jm: jm, jd: 1 };
+    }
+    function changeYear(delta) {
+      view = { jy: view.jy + delta, jm: view.jm, jd: 1 };
+    }
+
     function render() {
       var jy = view.jy, jm = view.jm;
       var daysInMonth = jal.jalaaliMonthLength(jy, jm);
@@ -81,12 +92,20 @@
       var today = todayJalali();
       var h = '';
 
+      // سرصفحه: ناوبری سال و ماه (در RTL راست=قبلی، چپ=بعدی)
       h += '<div class="jpicker-head">';
-      h += '<button type="button" class="jpicker-nav" data-nav="prev" title="ماه قبل">›</button>';
+      h += '<span class="jpicker-nav-group">';
+      h += '<button type="button" class="jpicker-nav" data-nav="prev-year" title="سال قبل">»</button>';
+      h += '<button type="button" class="jpicker-nav" data-nav="prev-month" title="ماه قبل">›</button>';
+      h += '</span>';
       h += '<span class="jpicker-title">' + MONTHS[jm - 1] + ' ' + toFa(jy) + '</span>';
-      h += '<button type="button" class="jpicker-nav" data-nav="next" title="ماه بعد">‹</button>';
+      h += '<span class="jpicker-nav-group">';
+      h += '<button type="button" class="jpicker-nav" data-nav="next-month" title="ماه بعد">‹</button>';
+      h += '<button type="button" class="jpicker-nav" data-nav="next-year" title="سال بعد">«</button>';
+      h += '</span>';
       h += '</div>';
 
+      // جدول روزها
       h += '<div class="jpicker-grid">';
       for (var w = 0; w < 7; w++) {
         h += '<span class="jpicker-wd">' + WEEKDAYS[w] + '</span>';
@@ -102,6 +121,7 @@
       }
       h += '</div>';
 
+      // پانوشت
       h += '<div class="jpicker-foot">';
       h += '<button type="button" class="btn btn-small jpicker-btn" data-act="today">امروز</button>';
       h += '<button type="button" class="btn btn-small btn-outline jpicker-btn" data-act="clear">پاک کردن</button>';
@@ -128,43 +148,61 @@
 
     btn.addEventListener('click', function (e) {
       e.preventDefault();
+      e.stopPropagation();
       if (isOpen()) { close(); } else { open(); }
     });
     input.addEventListener('focus', function () { if (!isOpen()) { open(); } });
-    input.addEventListener('click', function () { if (!isOpen()) { open(); } });
+    input.addEventListener('click', function (e) { e.stopPropagation(); if (!isOpen()) { open(); } });
 
+    // کلیک داخل پاپ‌آپ.
+    // نکتهٔ کلیدی: e.stopPropagation() تا این کلیک به document listener
+    // (که پاپ‌آپ را می‌بندد) نرسد — وگرنه بعد از هر بار render() که innerHTML
+    // را عوض می‌کند و دکمهٔ کلیک‌شده از DOM حذف می‌شود، پاپ‌آپ اشتباهاً بسته می‌شد.
     popup.addEventListener('click', function (e) {
-      var t = e.target;
-      if (!t.dataset) { return; }
-      if (t.dataset.nav) {
-        var jm = view.jm + (t.dataset.nav === 'next' ? 1 : -1);
-        var jy = view.jy;
-        if (jm > 12) { jm = 1; jy += 1; }
-        if (jm < 1) { jm = 12; jy -= 1; }
-        view = { jy: jy, jm: jm, jd: 1 };
+      e.stopPropagation();
+      var target = e.target;
+      if (!target || !target.closest) { return; }
+
+      var navBtn = target.closest('[data-nav]');
+      if (navBtn) {
+        var nav = navBtn.getAttribute('data-nav');
+        if (nav === 'prev-month') { changeMonth(-1); }
+        else if (nav === 'next-month') { changeMonth(1); }
+        else if (nav === 'prev-year') { changeYear(-1); }
+        else if (nav === 'next-year') { changeYear(1); }
         render();
         return;
       }
-      if (t.dataset.day) {
-        selectDay(view.jy, view.jm, +t.dataset.day);
+
+      var dayBtn = target.closest('[data-day]');
+      if (dayBtn) {
+        selectDay(view.jy, view.jm, +dayBtn.getAttribute('data-day'));
         return;
       }
-      if (t.dataset.act === 'today') {
-        var td = todayJalali();
-        view = { jy: td.jy, jm: td.jm, jd: 1 };
-        selectDay(td.jy, td.jm, td.jd);
-        return;
-      }
-      if (t.dataset.act === 'clear') {
-        input.value = '';
-        selected = null;
-        close();
-        input.dispatchEvent(new Event('change', { bubbles: true }));
+
+      var actBtn = target.closest('[data-act]');
+      if (actBtn) {
+        var act = actBtn.getAttribute('data-act');
+        if (act === 'today') {
+          var td = todayJalali();
+          view = { jy: td.jy, jm: td.jm, jd: 1 };
+          selectDay(td.jy, td.jm, td.jd);
+        } else if (act === 'clear') {
+          input.value = '';
+          selected = null;
+          close();
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+        }
       }
     });
 
+    // بستن با کلیک بیرون — robust حتی اگر target از DOM حذف شده باشد
     document.addEventListener('click', function (e) {
-      if (!wrap.contains(e.target)) { close(); }
+      if (!isOpen()) { return; }
+      var t = e.target;
+      if (!(t && t.closest && t.closest('.jpicker-wrap'))) {
+        close();
+      }
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') { close(); }
