@@ -16,7 +16,7 @@
 
     <div class="form-group">
       <label for="description">توضیحات</label>
-      <textarea id="description" name="description">{{ idea.description if idea else '' }}</textarea>
+      <textarea id="description" name="description" dir="auto">{{ idea.description if idea else '' }}</textarea>
     </div>
 
     <button type="submit" class="btn">{{ 'ذخیرهٔ تغییرات' if idea else 'ثبت ایده' }}</button>

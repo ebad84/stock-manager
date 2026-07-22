@@ -15,7 +15,7 @@
   <form method="post" action="{{ url_for('project_complete', id=project.id) }}">
     <div class="form-group" style="max-width:280px">
       <label for="completed_at">تاریخ اتمام</label>
-      <input type="date" id="completed_at" name="completed_at" value="{{ today }}">
+      <input type="text" class="jdate" id="completed_at" name="completed_at" data-today="1" placeholder="۱۴۰۵/۰۴/۳۱">
     </div>
 
     {% if project_parts %}

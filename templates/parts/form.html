@@ -17,7 +17,7 @@
 
     <div class="form-group">
       <label for="description">توضیحات</label>
-      <textarea id="description" name="description">{{ part.description if part else '' }}</textarea>
+      <textarea id="description" name="description" dir="auto">{{ part.description if part else '' }}</textarea>
     </div>
 
     <div class="form-group">
@@ -61,7 +61,7 @@
       <div class="form-row">
         <div class="form-group">
           <label for="purchase_date">تاریخ خرید</label>
-          <input type="date" id="purchase_date" name="purchase_date">
+          <input type="text" class="jdate" placeholder="۱۴۰۵/۰۴/۳۱" id="purchase_date" name="purchase_date">
         </div>
         <div class="form-group">
           <label for="quantity">تعداد</label>

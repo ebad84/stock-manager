@@ -512,3 +512,107 @@ footer {
 
 /* نمایش رندرشده در صفحهٔ جزئیات پروژه */
 .md-view { margin-bottom: .5rem; }
+
+
+/* ==========================================================================
+   تقویم جلالی (date picker سفارشی)
+   ========================================================================== */
+.jpicker-wrap {
+  position: relative;
+  display: flex;
+  gap: .4rem;
+  align-items: stretch;
+  width: 100%;
+}
+.jpicker-wrap .jpicker-input { flex: 1; }
+.jpicker-toggle {
+  border: 1px solid var(--border);
+  background: var(--th-bg);
+  border-radius: 4px;
+  width: 42px;
+  cursor: pointer;
+  font-size: 1rem;
+  transition: background .15s;
+}
+.jpicker-toggle:hover { background: var(--accent-soft); }
+
+.jpicker-popup {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 1000;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(61, 43, 31, .22);
+  padding: .8rem;
+  width: 300px;
+  margin-top: 6px;
+  display: none;
+}
+.jpicker-popup.open { display: block; }
+
+.jpicker-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: .6rem;
+}
+.jpicker-title { font-weight: 700; color: var(--accent-hover); }
+.jpicker-nav {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  width: 32px;
+  height: 32px;
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 1.1rem;
+  line-height: 1;
+}
+.jpicker-nav:hover { background: var(--accent); color: #fff; }
+
+.jpicker-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+  text-align: center;
+}
+.jpicker-wd {
+  font-size: .78rem;
+  color: var(--text-muted);
+  font-weight: 700;
+  padding: .3rem 0;
+}
+.jpicker-blank { visibility: hidden; }
+.jpicker-day {
+  padding: .42rem 0;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: .9rem;
+  border: none;
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  transition: background .12s;
+}
+.jpicker-day:hover { background: var(--accent-soft); color: #fff; }
+.jpicker-day.today { border: 1px solid var(--accent); font-weight: 700; }
+.jpicker-day.selected { background: var(--accent); color: #fff; font-weight: 700; }
+
+.jpicker-foot {
+  display: flex;
+  gap: .5rem;
+  margin-top: .7rem;
+}
+.jpicker-btn { flex: 1; }
+
+/* ==========================================================================
+   دوجهتی‌سازی (Bidirectional) — پشتیبانی هم‌زمان RTL و LTR
+   هر بند بر اساس اولین نویسهٔ قویِ خود، جهتش را می‌گیرد (فارسی→راست، انگلیسی→چپ).
+   ========================================================================== */
+.md p, .md li, .md h1, .md h2, .md h3, .md h4, .md h5, .md h6,
+.md blockquote, .md dd, .md dt, .md table th, .md table td {
+  unicode-bidi: plaintext;
+  text-align: start;
+}
