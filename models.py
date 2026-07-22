@@ -1,5 +1,10 @@
 # -*- coding: utf-8 -*-
-"""مدل‌های دیتابیس برای اپلیکیشن مدیریت قطعات الکترونیکی."""
+"""مدل‌های دیتابیس برای اپلیکیشن مدیریت قطعات الکترونیکی.
+
+تغییر کلیدی: هر قطعه (Part) اکنون یک «تاریخچهٔ خرید» دارد (مدل Purchase).
+تعداد کل، قیمت و اطلاعات فروشنده دیگر ستون‌های Part نیستند، بلکه از روی
+خریدهای ثبت‌شده محاسبه می‌شوند.
+"""
 from datetime import datetime
 
 from flask_sqlalchemy import SQLAlchemy
@@ -7,7 +12,7 @@ from sqlalchemy import func
 
 db = SQLAlchemy()
 
-# جدول رابطهٔ چند-به-چند بین Part و Tag (شامل part_id و tag_id)
+# جدول رابطهٔ چند-به-چند بین Part و Tag
 part_tag = db.Table(
     'part_tag',
     db.Column('part_id', db.Integer, db.ForeignKey('part.id'), primary_key=True),
@@ -16,17 +21,12 @@ part_tag = db.Table(
 
 
 class Part(db.Model):
-    """یک قطعهٔ الکترونیکی در انبار."""
+    """یک قطعهٔ الکترونیکی در انبار (مثلاً LED 5V RED)."""
     __tablename__ = 'part'
 
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(200), nullable=False)
     description = db.Column(db.Text, default='')
-    purchase_date = db.Column(db.String(50), default='')   # آزاد - کاربر هر فرمتی بنویسد
-    price = db.Column(db.Float, default=0.0)
-    quantity_total = db.Column(db.Integer, nullable=False, default=0)
-    link = db.Column(db.String(500), default='')
-    vendor = db.Column(db.String(200), default='')
     image_path = db.Column(db.String(500), nullable=True)  # None → SVG پیش‌فرض
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
@@ -34,21 +34,72 @@ class Part(db.Model):
         'Tag', secondary=part_tag,
         backref=db.backref('parts', lazy='dynamic'),
     )
+    purchases = db.relationship(
+        'Purchase', backref='part', lazy='dynamic',
+        cascade='all, delete-orphan',
+    )
 
     def __repr__(self):
         return f'<Part {self.name}>'
 
+    # --- propertyهای محاسبه‌شده از روی تاریخچهٔ خرید ---
+    @property
+    def quantity_total(self):
+        """مجموع تعداد همهٔ خریدهای ثبت‌شده."""
+        return db.session.query(func.sum(Purchase.quantity)) \
+            .filter(Purchase.part_id == self.id).scalar() or 0
+
+    @property
+    def total_cost(self):
+        """مجموع قیمت کل همهٔ خریدها (ارزش موجودی این قطعه)."""
+        return db.session.query(func.sum(Purchase.total_price)) \
+            .filter(Purchase.part_id == self.id).scalar() or 0.0
+
+    @property
+    def avg_price(self):
+        """قیمت میانگین هر عدد = ارزش کل / تعداد کل."""
+        q = self.quantity_total
+        return (self.total_cost / q) if q else 0.0
+
+    @property
+    def last_purchase(self):
+        """آخرین خرید ثبت‌شده (برای نمایش فروشنده/لینک اخیر)."""
+        return self.purchases.order_by(Purchase.id.desc()).first()
+
     @property
     def quantity_in_use(self):
-        """مجموع تعداد استفاده‌شده از این قطعه در همهٔ پروژه‌ها."""
-        used = db.session.query(func.sum(ProjectPart.quantity_used)) \
-            .filter(ProjectPart.part_id == self.id).scalar() or 0
-        return used
+        """مجموع تعداد استفاده‌شده و هنوز آزادنشده در همهٔ پروژه‌ها."""
+        return db.session.query(
+            func.sum(ProjectPart.quantity_used - ProjectPart.quantity_returned)
+        ).filter(ProjectPart.part_id == self.id).scalar() or 0
 
     @property
     def quantity_free(self):
         """تعداد آزاد = کل - در استفاده."""
         return self.quantity_total - self.quantity_in_use
+
+
+class Purchase(db.Model):
+    """یک رکورد خرید برای یک قطعه (تاریخچهٔ خرید).
+
+    یک قطعه می‌تواند چندین خرید از فروشگاه‌های مختلف، در تاریخ‌ها و
+    قیمت‌های مختلف داشته باشد.
+    """
+    __tablename__ = 'purchase'
+
+    id = db.Column(db.Integer, primary_key=True)
+    part_id = db.Column(db.Integer, db.ForeignKey('part.id'), nullable=False)
+    purchase_date = db.Column(db.String(20), default='')   # از date picker (ISO)
+    quantity = db.Column(db.Integer, nullable=False, default=0)
+    unit_price = db.Column(db.Float, default=0.0)          # قیمت تک
+    total_price = db.Column(db.Float, default=0.0)         # قیمت کل (قابل ویرایش/تخفیف)
+    vendor = db.Column(db.String(200), default='')         # فروشنده/منبع خرید
+    link = db.Column(db.String(500), default='')           # لینک/آدرس خرید
+    notes = db.Column(db.Text, default='')
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f'<Purchase part={self.part_id} qty={self.quantity}>'
 
 
 class Tag(db.Model):
@@ -72,11 +123,15 @@ class Project(db.Model):
     description = db.Column(db.Text, default='')
     status = db.Column(db.String(20), default='active')  # active / completed / paused
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
-    started_at = db.Column(db.String(50), default='')
-    completed_at = db.Column(db.String(50), default='')
+    started_at = db.Column(db.String(20), default='')
+    completed_at = db.Column(db.String(20), default='')
 
     parts = db.relationship(
         'ProjectPart', backref='project', lazy='dynamic',
+        cascade='all, delete-orphan',
+    )
+    images = db.relationship(
+        'ProjectImage', backref='project', lazy='dynamic',
         cascade='all, delete-orphan',
     )
 
@@ -85,20 +140,45 @@ class Project(db.Model):
 
 
 class ProjectPart(db.Model):
-    """یک قطعهٔ اختصاص‌یافته به یک پروژه با تعداد مشخص."""
+    """یک قطعهٔ اختصاص‌یافته به یک پروژه.
+
+    quantity_used: تعداد اختصاص‌یافته.
+    quantity_returned: تعداد برگشت‌داده‌شده به انبار (آزادشده) — بدون حذف رکورد،
+    تا تاریخچهٔ استفاده حفظ شود.
+    """
     __tablename__ = 'project_part'
 
     id = db.Column(db.Integer, primary_key=True)
     project_id = db.Column(db.Integer, db.ForeignKey('project.id'), nullable=False)
     part_id = db.Column(db.Integer, db.ForeignKey('part.id'), nullable=False)
     quantity_used = db.Column(db.Integer, nullable=False, default=1)
-    date_assigned = db.Column(db.String(50), default='')
+    quantity_returned = db.Column(db.Integer, nullable=False, default=0)
+    date_assigned = db.Column(db.String(20), default='')
     notes = db.Column(db.Text, default='')
 
     part = db.relationship('Part', backref=db.backref('project_parts', lazy='dynamic'))
 
+    @property
+    def quantity_active(self):
+        """تعداد هنوز در استفاده = استفاده‌شده - برگشت‌داده‌شده."""
+        return self.quantity_used - self.quantity_returned
+
     def __repr__(self):
         return f'<ProjectPart project={self.project_id} part={self.part_id}>'
+
+
+class ProjectImage(db.Model):
+    """تصویر داکیومنت برای یک پروژه."""
+    __tablename__ = 'project_image'
+
+    id = db.Column(db.Integer, primary_key=True)
+    project_id = db.Column(db.Integer, db.ForeignKey('project.id'), nullable=False)
+    image_path = db.Column(db.String(500), nullable=False)
+    caption = db.Column(db.String(300), default='')
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f'<ProjectImage project={self.project_id}>'
 
 
 class Idea(db.Model):
@@ -129,8 +209,8 @@ class IdeaPart(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     idea_id = db.Column(db.Integer, db.ForeignKey('idea.id'), nullable=False)
-    part_id = db.Column(db.Integer, db.ForeignKey('part.id'), nullable=True)  # None اگر موجود نیست
-    part_name_manual = db.Column(db.String(200), default='')  # نام دستی اگر در انبار نیست
+    part_id = db.Column(db.Integer, db.ForeignKey('part.id'), nullable=True)
+    part_name_manual = db.Column(db.String(200), default='')
     quantity_needed = db.Column(db.Integer, nullable=False, default=1)
     estimated_price = db.Column(db.Float, default=0.0)
     notes = db.Column(db.Text, default='')
@@ -139,7 +219,6 @@ class IdeaPart(db.Model):
 
     @property
     def display_name(self):
-        """نام قطعهٔ موجود یا نام دستی."""
         if self.part:
             return self.part.name
         return self.part_name_manual or '—'

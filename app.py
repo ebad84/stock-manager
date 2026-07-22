@@ -2,6 +2,13 @@
 """اپلیکیشن Flask مدیریت قطعات الکترونیکی.
 
 اجرا:  python app.py  →  http://localhost:5000
+
+تغییرات این نسخه:
+- هر قطعه تاریخچهٔ خرید دارد (Purchase): تعداد، قیمت تک، قیمت کل، فروشنده، لینک، تاریخ، توضیحات.
+- قیمت کل به‌صورت خودکار (تعداد × قیمت تک) محاسبه ولی قابل ویرایش است (تخفیف و…).
+- تاریخ‌ها با date picker انتخاب می‌شوند.
+- پروژه: برگشت قطعه به انبار بدون حذف تاریخچه، اتمام پروژه با برگشت گروهی،
+  و تصاویر داکیومنت.
 """
 import io
 import os
@@ -15,7 +22,8 @@ from flask import (Flask, flash, redirect, render_template, request, url_for)
 from PIL import Image
 from sqlalchemy import func
 
-from models import (Idea, IdeaPart, Part, Project, ProjectPart, Tag, db)
+from models import (Idea, IdeaPart, Part, Project, ProjectImage, ProjectPart,
+                    Purchase, Tag, db)
 
 # ---------------------------------------------------------------------------
 # پیکربندی
@@ -37,23 +45,33 @@ db.init_app(app)
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 
+def today_str():
+    return datetime.utcnow().strftime('%Y-%m-%d')
+
+
 # ---------------------------------------------------------------------------
 # فیلترهای template
 # ---------------------------------------------------------------------------
 @app.template_filter('full_image')
 def full_image_filter(image_path):
-    """مسیر عکس اصلی یا SVG پیش‌فرض."""
     return image_path or url_for('static', filename='img/no-image.svg')
 
 
 @app.template_filter('thumbnail')
 def thumbnail_filter(image_path):
-    """مسیر thumbnail یا SVG پیش‌فرض."""
     if not image_path:
         return url_for('static', filename='img/no-image.svg')
     if image_path.endswith('.jpg'):
         return image_path[:-4] + '_thumb.jpg'
     return image_path
+
+
+@app.template_filter('money')
+def money_filter(value):
+    try:
+        return f'{float(value):,.0f}'
+    except (TypeError, ValueError):
+        return '۰'
 
 
 # ---------------------------------------------------------------------------
@@ -65,18 +83,12 @@ def allowed_file(filename):
 
 
 def save_image_from_pil(img):
-    """ذخیرهٔ تصویر (حداکثر 800px) + thumbnail جداگانه (150x150).
-
-    خروجی همیشه JPEG است تا مسیر thumbnail قابل‌اشتقاق باشد.
-    """
     uid = uuid.uuid4().hex[:12]
     fname = f'{uid}.jpg'
     main_path = os.path.join(UPLOAD_FOLDER, fname)
     thumb_path = os.path.join(UPLOAD_FOLDER, f'{uid}_thumb.jpg')
 
-    if img.mode in ('RGBA', 'P', 'LA'):
-        img = img.convert('RGB')
-    elif img.mode != 'RGB':
+    if img.mode != 'RGB':
         img = img.convert('RGB')
 
     img.thumbnail((800, 800))
@@ -90,7 +102,6 @@ def save_image_from_pil(img):
 
 
 def save_upload(file_storage):
-    """ذخیرهٔ فایل آپلودشده؛ در صورت خطا None برمی‌گرداند."""
     if not file_storage or not file_storage.filename or \
             not allowed_file(file_storage.filename):
         return None
@@ -102,10 +113,6 @@ def save_upload(file_storage):
 
 
 def extract_image_from_url(url):
-    """استخراج عکس از یک لینک.
-
-    ترتیب: لینک مستقیم عکس ← og:image ← twitter:image ← اولین <img>.
-    """
     if not url:
         return None
     headers = {
@@ -115,13 +122,11 @@ def extract_image_from_url(url):
     }
     try:
         clean = url.lower().split('?')[0].split('#')[0]
-        # ۱) لینک مستقیم به عکس
         if clean.endswith(IMAGE_EXTS):
             r = requests.get(url, headers=headers, timeout=15)
             r.raise_for_status()
             return save_image_from_pil(Image.open(io.BytesIO(r.content)))
 
-        # ۲) واکشی صفحه و جست‌وجوی متاتگ‌ها
         r = requests.get(url, headers=headers, timeout=15)
         r.raise_for_status()
         soup = BeautifulSoup(r.text, 'html.parser')
@@ -130,18 +135,15 @@ def extract_image_from_url(url):
         og = soup.find('meta', property='og:image')
         if og and og.get('content'):
             img_url = og['content']
-
         if not img_url:
             tw = soup.find('meta', attrs={'name': 'twitter:image'}) or \
                 soup.find('meta', property='twitter:image')
             if tw and tw.get('content'):
                 img_url = tw['content']
-
         if not img_url:
             first = soup.find('img', src=True)
             if first:
                 img_url = first['src']
-
         if not img_url:
             return None
 
@@ -153,11 +155,37 @@ def extract_image_from_url(url):
         return None
 
 
+def purchase_from_form(part_id, form):
+    """ساخت یک Purchase از فرم؛ اگر تعداد > 0 نباشد None برمی‌گرداند.
+
+    قیمت کل: اگر فیلد خالی باشد، خودکار تعداد × قیمت تک محاسبه می‌شود؛
+    وگرنه مقدار واردشده (مثلاً با تخفیف) نگه داشته می‌شود.
+    """
+    qty = form.get('quantity', type=int) or 0
+    if qty <= 0:
+        return None
+    unit = form.get('unit_price', type=float) or 0.0
+    total_str = (form.get('total_price') or '').strip()
+    try:
+        total = float(total_str) if total_str else qty * unit
+    except ValueError:
+        total = qty * unit
+    return Purchase(
+        part_id=part_id,
+        purchase_date=form.get('purchase_date', ''),
+        quantity=qty,
+        unit_price=unit,
+        total_price=total,
+        vendor=form.get('vendor', ''),
+        link=form.get('link', ''),
+        notes=form.get('notes', ''),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Seed
 # ---------------------------------------------------------------------------
 def seed_db():
-    """اگر دیتابیس خالی بود، تگ‌های پیش‌فرض را می‌سازد."""
     if Tag.query.count() == 0:
         defaults = [
             ('میکروکنترلر', '#5b6af5'),
@@ -180,11 +208,11 @@ def seed_db():
 def dashboard():
     stats = {
         'part_types': Part.query.count(),
-        'total_items': db.session.query(func.sum(Part.quantity_total)).scalar() or 0,
+        'total_items': db.session.query(func.sum(Purchase.quantity)).scalar() or 0,
         'active_projects': Project.query.filter_by(status='active').count(),
         'ideas': Idea.query.count(),
         'inventory_value': db.session.query(
-            func.sum(Part.price * Part.quantity_total)).scalar() or 0.0,
+            func.sum(Purchase.total_price)).scalar() or 0.0,
     }
     latest_parts = Part.query.order_by(Part.created_at.desc()).limit(5).all()
     active_projects = Project.query.filter_by(status='active') \
@@ -221,15 +249,7 @@ def part_new():
         if not name:
             flash('نام قطعه الزامی است.', 'error')
             return redirect(url_for('part_new'))
-        part = Part(
-            name=name,
-            description=request.form.get('description', ''),
-            purchase_date=request.form.get('purchase_date', ''),
-            price=request.form.get('price', type=float) or 0.0,
-            quantity_total=request.form.get('quantity_total', type=int) or 0,
-            link=request.form.get('link', ''),
-            vendor=request.form.get('vendor', ''),
-        )
+        part = Part(name=name, description=request.form.get('description', ''))
         path = save_upload(request.files.get('image'))
         if path:
             part.image_path = path
@@ -239,8 +259,12 @@ def part_new():
             tag = db.session.get(Tag, int(tid))
             if tag:
                 part.tags.append(tag)
+        # اولین خرید (اختیاری)
+        first = purchase_from_form(part.id, request.form)
+        if first:
+            db.session.add(first)
         db.session.commit()
-        flash('قطعه با موفقیت اضافه شد.', 'success')
+        flash('قطعه اضافه شد.', 'success')
         return redirect(url_for('part_detail', id=part.id))
     tags = Tag.query.order_by(Tag.name).all()
     return render_template('parts/form.html', part=None, tags=tags)
@@ -249,8 +273,10 @@ def part_new():
 @app.route('/parts/<int:id>')
 def part_detail(id):
     part = Part.query.get_or_404(id)
+    purchases = part.purchases.order_by(Purchase.id.desc()).all()
     usages = ProjectPart.query.filter_by(part_id=id).all()
-    return render_template('parts/detail.html', part=part, usages=usages)
+    return render_template('parts/detail.html', part=part,
+                           purchases=purchases, usages=usages)
 
 
 @app.route('/parts/<int:id>/edit', methods=['GET', 'POST'])
@@ -263,11 +289,6 @@ def part_edit(id):
             return redirect(url_for('part_edit', id=id))
         part.name = name
         part.description = request.form.get('description', '')
-        part.purchase_date = request.form.get('purchase_date', '')
-        part.price = request.form.get('price', type=float) or 0.0
-        part.quantity_total = request.form.get('quantity_total', type=int) or 0
-        part.link = request.form.get('link', '')
-        part.vendor = request.form.get('vendor', '')
         path = save_upload(request.files.get('image'))
         if path:
             part.image_path = path
@@ -289,6 +310,7 @@ def part_delete(id):
     if part.quantity_in_use > 0:
         flash('این قطعه در پروژه‌ها استفاده شده و قابل حذف نیست.', 'error')
         return redirect(url_for('part_detail', id=id))
+    Purchase.query.filter_by(part_id=id).delete()
     IdeaPart.query.filter_by(part_id=id).delete()
     db.session.delete(part)
     db.session.commit()
@@ -299,7 +321,10 @@ def part_delete(id):
 @app.route('/parts/<int:id>/extract-image', methods=['POST'])
 def part_extract_image(id):
     part = Part.query.get_or_404(id)
-    url = request.form.get('url', '').strip() or part.link
+    url = request.form.get('url', '').strip()
+    if not url:
+        last = part.last_purchase
+        url = last.link if last else ''
     path = extract_image_from_url(url)
     if path:
         part.image_path = path
@@ -307,6 +332,30 @@ def part_extract_image(id):
         flash('تصویر با موفقیت استخراج و ذخیره شد.', 'success')
     else:
         flash('تصویر یافت نشد.', 'error')
+    return redirect(url_for('part_detail', id=id))
+
+
+# --- تاریخچهٔ خرید ---
+@app.route('/parts/<int:id>/add-purchase', methods=['POST'])
+def part_add_purchase(id):
+    part = Part.query.get_or_404(id)
+    purchase = purchase_from_form(part.id, request.form)
+    if not purchase:
+        flash('تعداد خرید باید بزرگ‌تر از صفر باشد.', 'error')
+    else:
+        db.session.add(purchase)
+        db.session.commit()
+        flash('خرید ثبت شد.', 'success')
+    return redirect(url_for('part_detail', id=id))
+
+
+@app.route('/parts/<int:id>/delete-purchase/<int:pid>', methods=['POST'])
+def part_delete_purchase(id, pid):
+    purchase = Purchase.query.get_or_404(pid)
+    if purchase.part_id == id:
+        db.session.delete(purchase)
+        db.session.commit()
+        flash('خرید حذف شد.', 'success')
     return redirect(url_for('part_detail', id=id))
 
 
@@ -395,12 +444,14 @@ def project_new():
 def project_detail(id):
     project = Project.query.get_or_404(id)
     project_parts = ProjectPart.query.filter_by(project_id=id).all()
-    total_cost = sum((pp.part.price or 0) * pp.quantity_used
+    total_cost = sum((pp.part.avg_price or 0) * pp.quantity_active
                      for pp in project_parts if pp.part)
     all_parts = Part.query.order_by(Part.name).all()
+    images = ProjectImage.query.filter_by(project_id=id) \
+        .order_by(ProjectImage.created_at.desc()).all()
     return render_template('projects/detail.html', project=project,
                            project_parts=project_parts, total_cost=total_cost,
-                           all_parts=all_parts)
+                           all_parts=all_parts, images=images)
 
 
 @app.route('/projects/<int:id>/edit', methods=['GET', 'POST'])
@@ -460,11 +511,80 @@ def project_add_part(id):
 
 @app.route('/projects/<int:id>/remove-part/<int:pp_id>', methods=['POST'])
 def project_remove_part(id, pp_id):
+    """حذف کامل یک قطعه از پروژه (برای وقتی اشتباهی اضافه شده)."""
     pp = ProjectPart.query.get_or_404(pp_id)
     if pp.project_id == id:
         db.session.delete(pp)
         db.session.commit()
-        flash('قطعه از پروژه حذف شد.', 'success')
+        flash('قطعه به‌طور کامل از پروژه حذف شد.', 'success')
+    return redirect(url_for('project_detail', id=id))
+
+
+@app.route('/projects/<int:id>/return-part/<int:pp_id>', methods=['POST'])
+def project_return_part(id, pp_id):
+    """برگشت تعدادی از یک قطعه به انبار (آزادسازی بدون حذف تاریخچه)."""
+    pp = ProjectPart.query.get_or_404(pp_id)
+    if pp.project_id != id:
+        return redirect(url_for('project_detail', id=id))
+    qty = request.form.get('quantity_return', type=int) or 0
+    remaining = pp.quantity_active
+    if qty <= 0:
+        flash('تعداد برگشت را وارد کنید.', 'error')
+    elif qty > remaining:
+        flash(f'حداکثر {remaining} عدد از این قطعه قابل برگشت است.', 'error')
+    else:
+        pp.quantity_returned += qty
+        db.session.commit()
+        flash(f'{qty} عدد «{pp.part.name}» به انبار برگشت و آزاد شد.', 'success')
+    return redirect(url_for('project_detail', id=id))
+
+
+@app.route('/projects/<int:id>/complete', methods=['GET', 'POST'])
+def project_complete(id):
+    """اتمام پروژه: پرسش دربارهٔ قطعاتی که باید به انبار برگردند."""
+    project = Project.query.get_or_404(id)
+    project_parts = ProjectPart.query.filter_by(project_id=id).all()
+    if request.method == 'POST':
+        returned_total = 0
+        for pp in project_parts:
+            qty = request.form.get(f'return_{pp.id}', type=int) or 0
+            if qty > 0:
+                take = min(qty, pp.quantity_active)
+                pp.quantity_returned += take
+                returned_total += take
+        project.status = 'completed'
+        project.completed_at = request.form.get('completed_at', '') or today_str()
+        db.session.commit()
+        flash(f'پروژه به اتمام رسید. {returned_total} قطعه به انبار برگشت.',
+              'success')
+        return redirect(url_for('project_detail', id=id))
+    return render_template('projects/complete.html', project=project,
+                           project_parts=project_parts, today=today_str())
+
+
+# --- تصاویر داکیومنت پروژه ---
+@app.route('/projects/<int:id>/add-image', methods=['POST'])
+def project_add_image(id):
+    project = Project.query.get_or_404(id)
+    path = save_upload(request.files.get('image'))
+    if path:
+        img = ProjectImage(project_id=project.id, image_path=path,
+                           caption=request.form.get('caption', ''))
+        db.session.add(img)
+        db.session.commit()
+        flash('تصویر داکیومنت اضافه شد.', 'success')
+    else:
+        flash('لطفاً یک تصویر معتبر انتخاب کنید.', 'error')
+    return redirect(url_for('project_detail', id=id))
+
+
+@app.route('/projects/<int:id>/remove-image/<int:img_id>', methods=['POST'])
+def project_remove_image(id, img_id):
+    img = ProjectImage.query.get_or_404(img_id)
+    if img.project_id == id:
+        db.session.delete(img)
+        db.session.commit()
+        flash('تصویر حذف شد.', 'success')
     return redirect(url_for('project_detail', id=id))
 
 
@@ -479,7 +599,7 @@ def ideas_list():
         cost = 0.0
         for ip in idea.parts:
             if ip.part:
-                cost += (ip.part.price or 0) * ip.quantity_needed
+                cost += (ip.part.avg_price or 0) * ip.quantity_needed
             else:
                 cost += (ip.estimated_price or 0) * ip.quantity_needed
         idea_costs[idea.id] = cost
@@ -565,7 +685,7 @@ def idea_add_part(id):
             return redirect(url_for('idea_detail', id=id))
         ip = IdeaPart(
             idea_id=idea.id, part_id=part.id, quantity_needed=qty,
-            estimated_price=part.price or 0.0, notes=notes,
+            estimated_price=part.avg_price or 0.0, notes=notes,
         )
     db.session.add(ip)
     db.session.commit()
@@ -590,18 +710,16 @@ def idea_convert(id):
         flash('این ایده قبلاً به پروژه تبدیل شده است.', 'error')
         return redirect(url_for('idea_detail', id=id))
     project = Project(name=idea.title, description=idea.description,
-                      status='active',
-                      started_at=datetime.utcnow().strftime('%Y-%m-%d'))
+                      status='active', started_at=today_str())
     db.session.add(project)
-    db.session.flush()  # گرفتن project.id
+    db.session.flush()
     added = 0
     for ip in idea.parts.all():
         if ip.part and ip.quantity_needed <= ip.part.quantity_free:
             db.session.add(ProjectPart(
                 project_id=project.id, part_id=ip.part.id,
                 quantity_used=ip.quantity_needed,
-                date_assigned=datetime.utcnow().strftime('%Y-%m-%d'),
-                notes=ip.notes,
+                date_assigned=today_str(), notes=ip.notes,
             ))
             added += 1
     idea.converted_to_project_id = project.id

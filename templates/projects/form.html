@@ -31,15 +31,13 @@
       </div>
       <div class="form-group">
         <label for="started_at">تاریخ شروع</label>
-        <input type="text" id="started_at" name="started_at"
-               placeholder="مثلاً 1403/02/15" value="{{ project.started_at if project else '' }}">
+        <input type="date" id="started_at" name="started_at" value="{{ project.started_at if project else '' }}">
       </div>
     </div>
 
     <div class="form-group">
       <label for="completed_at">تاریخ اتمام</label>
-      <input type="text" id="completed_at" name="completed_at"
-             placeholder="مثلاً 1403/03/15" value="{{ project.completed_at if project else '' }}">
+      <input type="date" id="completed_at" name="completed_at" value="{{ project.completed_at if project else '' }}">
     </div>
 
     <button type="submit" class="btn">{{ 'ذخیرهٔ تغییرات' if project else 'ساخت پروژه' }}</button>

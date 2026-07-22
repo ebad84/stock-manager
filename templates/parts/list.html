@@ -6,13 +6,13 @@
   <a href="{{ url_for('part_new') }}" class="btn">+ افزودن قطعه</a>
 </div>
 
-<form method="get" action="{{ url_for('parts_list') }}" class="filter-bar">
+<form method="get" action="{{ url_for('parts_list') }}" class="filter-bar card">
   <div class="form-group">
     <label for="q">جست‌وجو</label>
-    <input type="text" id="q" name="q" value="{{ q }}" placeholder="نام یا توضیحات…">
+    <input type="text" id="q" name="q" placeholder="نام یا توضیحات…" value="{{ q }}">
   </div>
   <div class="form-group">
-    <label for="tag_id">فیلتر بر اساس تگ</label>
+    <label for="tag_id">فیلتر تگ</label>
     <select id="tag_id" name="tag_id">
       <option value="">همهٔ تگ‌ها</option>
       {% for tag in tags %}
@@ -20,12 +20,8 @@
       {% endfor %}
     </select>
   </div>
-  <div class="form-group">
-    <button type="submit" class="btn">اعمال فیلتر</button>
-    {% if q or tag_id %}
-    <a href="{{ url_for('parts_list') }}" class="btn btn-outline">پاک کردن</a>
-    {% endif %}
-  </div>
+  <button type="submit" class="btn">اعمال فیلتر</button>
+  <a href="{{ url_for('parts_list') }}" class="btn btn-outline">پاک کردن</a>
 </form>
 
 <div class="card">
@@ -36,9 +32,9 @@
         <tr>
           <th>عکس</th>
           <th>نام</th>
-          <th>فروشنده</th>
+          <th>فروشندهٔ اخیر</th>
           <th>آزاد / کل</th>
-          <th>قیمت</th>
+          <th>قیمت میانگین</th>
           <th>تگ‌ها</th>
           <th>عملیات</th>
         </tr>
@@ -47,20 +43,22 @@
         {% for part in parts %}
         <tr>
           <td><img class="thumb" src="{{ part.image_path | thumbnail }}" alt=""></td>
-          <td><a href="{{ url_for('part_detail', id=part.id) }}">{{ part.name }}</a></td>
-          <td>{{ part.vendor or '—' }}</td>
+          <td><a href="{{ url_for('part_detail', id=part.id) }}"><strong>{{ part.name }}</strong></a></td>
+          <td>{{ part.last_purchase.vendor if part.last_purchase else '—' }}</td>
           <td>
-            {{ part.quantity_free }} / {{ part.quantity_total }}
-            {% if part.quantity_free == 0 %}<span class="badge badge-danger">ناموجود</span>{% endif %}
+            <strong>{{ part.quantity_free }}</strong> / {{ part.quantity_total }}
+            {% if part.quantity_in_use > 0 %}
+            <span class="small muted">(در استفاده: {{ part.quantity_in_use }})</span>
+            {% endif %}
           </td>
-          <td>{{ '{:,.0f}'.format(part.price or 0) }}</td>
+          <td>{{ part.avg_price | money }}</td>
           <td>
             {% for tag in part.tags %}
             <span class="badge" style="background:{{ tag.color }}">{{ tag.name }}</span>
-            {% else %}<span class="muted small">—</span>{% endfor %}
+            {% endfor %}
           </td>
           <td>
-            <a href="{{ url_for('part_edit', id=part.id) }}" class="btn btn-small btn-outline">ویرایش</a>
+            <a href="{{ url_for('part_edit', id=part.id) }}" class="btn btn-small">ویرایش</a>
             <form method="post" action="{{ url_for('part_delete', id=part.id) }}" style="display:inline"
                   onsubmit="return confirm('آیا از حذف این قطعه مطمئن هستید؟')">
               <button type="submit" class="btn btn-small btn-danger">حذف</button>
@@ -72,7 +70,7 @@
     </table>
   </div>
   {% else %}
-  <p class="empty">قطعه‌ای یافت نشد.</p>
+  <p class="empty">قطعه‌ای یافت نشد. <a href="{{ url_for('part_new') }}">افزودن قطعهٔ جدید</a></p>
   {% endif %}
 </div>
 {% endblock %}

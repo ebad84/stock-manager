@@ -4,7 +4,7 @@
 <div class="page-head">
   <h1>📦 {{ part.name }}</h1>
   <div>
-    <a href="{{ url_for('part_edit', id=part.id) }}" class="btn btn-outline">ویرایش</a>
+    <a href="{{ url_for('part_edit', id=part.id) }}" class="btn">ویرایش</a>
     <form method="post" action="{{ url_for('part_delete', id=part.id) }}" style="display:inline"
           onsubmit="return confirm('آیا از حذف این قطعه مطمئن هستید؟')">
       <button type="submit" class="btn btn-danger">حذف</button>
@@ -12,70 +12,143 @@
   </div>
 </div>
 
-<div class="card">
-  <div class="detail-grid">
-    <div>
-      <img class="detail-image" src="{{ part.image_path | full_image }}" alt="{{ part.name }}">
+<div class="card detail-grid">
+  <div>
+    <img class="detail-image" src="{{ part.image_path | full_image }}" alt="{{ part.name }}">
+    <form method="post" action="{{ url_for('part_extract_image', id=part.id) }}" style="margin-top:.8rem">
+      <label class="small" for="url">استخراج عکس از لینک</label>
+      <input type="url" id="url" name="url"
+             placeholder="لینک صفحه یا عکس… (خالی = لینک آخرین خرید)">
+      <button type="submit" class="btn btn-small btn-outline" style="margin-top:.4rem">استخراج تصویر</button>
+    </form>
+  </div>
 
-      <form method="post" action="{{ url_for('part_extract_image', id=part.id) }}" style="margin-top:.8rem">
-        <div class="form-group">
-          <label for="url">استخراج تصویر از لینک</label>
-          <input type="url" id="url" name="url" placeholder="{{ part.link or 'https://…' }}">
-        </div>
-        <button type="submit" class="btn btn-small">استخراج تصویر</button>
-      </form>
-    </div>
+  <div>
+    {% if part.description %}
+    <p>{{ part.description }}</p>
+    {% endif %}
+    <p>
+      {% for tag in part.tags %}
+      <span class="badge" style="background:{{ tag.color }}">{{ tag.name }}</span>
+      {% endfor %}
+    </p>
 
-    <div>
-      <ul class="info-list">
-        <li><span class="key">نام</span><span class="val">{{ part.name }}</span></li>
-        <li><span class="key">توضیحات</span><span class="val">{{ part.description or '—' }}</span></li>
-        <li><span class="key">فروشنده</span><span class="val">{{ part.vendor or '—' }}</span></li>
-        <li><span class="key">تاریخ خرید</span><span class="val">{{ part.purchase_date or '—' }}</span></li>
-        <li><span class="key">قیمت خرید</span><span class="val">{{ '{:,.0f}'.format(part.price or 0) }}</span></li>
-        <li><span class="key">تعداد کل</span><span class="val">{{ part.quantity_total }}</span></li>
-        <li><span class="key">آزاد</span><span class="val">{{ part.quantity_free }}</span></li>
-        <li><span class="key">در استفاده</span><span class="val">{{ part.quantity_in_use }}</span></li>
-        <li><span class="key">لینک خرید</span>
-          <span class="val">
-            {% if part.link %}<a href="{{ part.link }}" target="_blank" rel="noopener">مشاهدهٔ لینک</a>
-            {% else %}—{% endif %}
-          </span>
-        </li>
-        <li><span class="key">تگ‌ها</span>
-          <span class="val">
-            {% for tag in part.tags %}
-            <span class="badge" style="background:{{ tag.color }}">{{ tag.name }}</span>
-            {% else %}—{% endfor %}
-          </span>
-        </li>
-      </ul>
+    <div class="summary-box" style="margin-top:1rem">
+      <div class="item"><span class="num">{{ part.quantity_total }}</span><span class="label">تعداد کل</span></div>
+      <div class="item"><span class="num">{{ part.quantity_free }}</span><span class="label">آزاد</span></div>
+      <div class="item"><span class="num">{{ part.quantity_in_use }}</span><span class="label">در استفاده</span></div>
+      <div class="item"><span class="num">{{ part.total_cost | money }}</span><span class="label">ارزش کل</span></div>
+      <div class="item"><span class="num">{{ part.avg_price | money }}</span><span class="label">قیمت میانگین</span></div>
     </div>
   </div>
 </div>
 
+{# ---------------- تاریخچهٔ خریدها ---------------- #}
 <div class="card">
-  <h2>پروژه‌هایی که این قطعه در آن‌ها استفاده شده</h2>
-  {% if usages %}
+  <h2>🛒 تاریخچهٔ خریدها</h2>
+
+  <form method="post" action="{{ url_for('part_add_purchase', id=part.id) }}" class="card"
+        style="background:#fff8ec">
+    <h3 style="margin-top:0">افزودن خرید جدید</h3>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="p_date">تاریخ خرید</label>
+        <input type="date" id="p_date" name="purchase_date">
+      </div>
+      <div class="form-group">
+        <label for="p_qty">تعداد</label>
+        <input type="number" id="p_qty" name="quantity" min="1"
+               oninput="autoTotal('p_qty', 'p_unit', 'p_total')">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="p_unit">قیمت تک</label>
+        <input type="number" id="p_unit" name="unit_price" step="any" min="0"
+               oninput="autoTotal('p_qty', 'p_unit', 'p_total')">
+      </div>
+      <div class="form-group">
+        <label for="p_total">قیمت کل <span class="small muted">(خودکار — قابل ویرایش/تخفیف)</span></label>
+        <input type="number" id="p_total" name="total_price" step="any" min="0">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="p_vendor">فروشنده / منبع خرید</label>
+        <input type="text" id="p_vendor" name="vendor" placeholder="دیجی‌کالا، علی‌اکسپرس، حضوری…">
+      </div>
+      <div class="form-group">
+        <label for="p_link">لینک / آدرس خرید</label>
+        <input type="url" id="p_link" name="link" placeholder="https://…">
+      </div>
+    </div>
+    <div class="form-group">
+      <label for="p_notes">توضیحات خرید</label>
+      <textarea id="p_notes" name="notes"></textarea>
+    </div>
+    <button type="submit" class="btn">ثبت خرید</button>
+  </form>
+
+  {% if purchases %}
   <div class="table-wrap">
     <table>
       <thead>
-        <tr><th>نام پروژه</th><th>تعداد استفاده‌شده</th><th>تاریخ</th><th>یادداشت</th></tr>
+        <tr>
+          <th>تاریخ</th><th>تعداد</th><th>قیمت تک</th><th>قیمت کل</th>
+          <th>فروشنده</th><th>لینک</th><th>توضیحات</th><th>حذف</th>
+        </tr>
       </thead>
       <tbody>
-        {% for pp in usages %}
+        {% for p in purchases %}
         <tr>
-          <td><a href="{{ url_for('project_detail', id=pp.project_id) }}">{{ pp.project.name }}</a></td>
-          <td>{{ pp.quantity_used }}</td>
-          <td>{{ pp.date_assigned or '—' }}</td>
-          <td>{{ pp.notes or '—' }}</td>
+          <td>{{ p.purchase_date or '—' }}</td>
+          <td>{{ p.quantity }}</td>
+          <td>{{ p.unit_price | money }}</td>
+          <td><strong>{{ p.total_price | money }}</strong></td>
+          <td>{{ p.vendor or '—' }}</td>
+          <td>{% if p.link %}<a href="{{ p.link }}" target="_blank" rel="noopener">مشاهده</a>{% else %}—{% endif %}</td>
+          <td class="small">{{ p.notes or '—' }}</td>
+          <td>
+            <form method="post" action="{{ url_for('part_delete_purchase', id=part.id, pid=p.id) }}"
+                  onsubmit="return confirm('این خرید حذف شود؟')">
+              <button type="submit" class="btn btn-small btn-danger">حذف</button>
+            </form>
+          </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
   {% else %}
-  <p class="empty">این قطعه هنوز در هیچ پروژه‌ای استفاده نشده است.</p>
+  <p class="empty">هنوز خریدی برای این قطعه ثبت نشده است.</p>
+  {% endif %}
+</div>
+
+{# ---------------- پروژه‌هایی که این قطعه در آن‌ها استفاده شده ---------------- #}
+<div class="card">
+  <h2>🔬 استفاده در پروژه‌ها</h2>
+  {% if usages %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>پروژه</th><th>استفاده‌شده</th><th>برگشت‌داده‌شده</th><th>فعال</th><th>تاریخ</th><th>یادداشت</th></tr>
+      </thead>
+      <tbody>
+        {% for u in usages %}
+        <tr>
+          <td><a href="{{ url_for('project_detail', id=u.project_id) }}">{{ u.project.name }}</a></td>
+          <td>{{ u.quantity_used }}</td>
+          <td>{{ u.quantity_returned }}</td>
+          <td><strong>{{ u.quantity_active }}</strong></td>
+          <td>{{ u.date_assigned or '—' }}</td>
+          <td class="small">{{ u.notes or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">این قطعه در هیچ پروژه‌ای استفاده نشده است.</p>
   {% endif %}
 </div>
 {% endblock %}
