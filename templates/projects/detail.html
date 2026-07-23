@@ -35,7 +35,7 @@
   </div>
 </div>
 
-{# ---------------- افزودن قطعه به پروژه ---------------- #}
+{# ---------------- افزودن قطعه به پروژه (فاز ۲) ---------------- #}
 <div class="card">
   <h2>افزودن قطعه به پروژه</h2>
   <form method="post" action="{{ url_for('project_add_part', id=project.id) }}">
@@ -66,7 +66,7 @@
       </div>
       <div class="form-group">
         <label for="date_assigned">تاریخ اختصاص</label>
-        <input type="text" class="jdate" id="date_assigned" name="date_assigned">
+        <input type="text" class="jdate" id="date_assigned" name="date_assigned" placeholder="۱۴۰۵/۰۴/۳۱">
       </div>
     </div>
     <div class="form-row">
@@ -166,6 +166,7 @@
 
 <script src="{{ url_for('static', filename='js/marked.min.js') }}"></script>
 <script>
+  // رندر Markdown در توضیحات پروژه
   (function () {
     var el = document.getElementById('project-desc');
     if (el && window.marked && marked.parse) {
