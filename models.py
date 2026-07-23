@@ -225,3 +225,18 @@ class IdeaPart(db.Model):
 
     def __repr__(self):
         return f'<IdeaPart idea={self.idea_id}>'
+
+
+
+class BackupLog(db.Model):
+    """رکورد تاریخچهٔ پشتیبان‌گیری (export) و بازیابی (import)."""
+    __tablename__ = 'backup_log'
+
+    id = db.Column(db.Integer, primary_key=True)
+    action = db.Column(db.String(20), nullable=False)  # 'export' / 'import'
+    filename = db.Column(db.String(300), default='')
+    detail = db.Column(db.Text, default='')
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f'<BackupLog {self.action} {self.filename}>'

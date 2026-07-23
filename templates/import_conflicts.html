@@ -1,0 +1,49 @@
+{% extends 'base.html' %}
+{% block title %}حل تعارض بازیابی — مدیریت قطعات{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>⚠️ حل تعارض بازیابی</h1>
+</div>
+
+<div class="card">
+  <p>
+    موارد زیر <strong>نامی تکراری</strong> اما <strong>محتوایی متفاوت</strong> با داده‌های موجود دارند.
+    برای هر مورد انتخاب کنید که <strong>هر دو حفظ شوند</strong> (مورد واردشده با پسوند «imported» اضافه می‌شود)
+    یا <strong>مورد موجود جایگزین شود</strong>.
+  </p>
+
+  <form method="post" action="{{ url_for('backup_import_resolve') }}">
+    {% for conflict in conflicts %}
+    <div class="card" style="background:#fff8ec">
+      <h3 style="margin-top:0">
+        {% if conflict.type == 'project' %}🔬 پروژه{% else %}💡 ایده{% endif %}:
+        {{ conflict.name }}
+      </h3>
+      <div class="two-col">
+        <div>
+          <div class="small muted">موجود در انبار:</div>
+          <div class="small">{{ conflict.existing_summary or '(بدون توضیحات)' }}</div>
+        </div>
+        <div>
+          <div class="small muted">مورد واردشده:</div>
+          <div class="small">{{ conflict.new_summary or '(بدون توضیحات)' }}</div>
+        </div>
+      </div>
+      <div class="checkbox-grid" style="margin-top:.6rem">
+        <div class="checkbox-item">
+          <input type="radio" id="keep_{{ loop.index0 }}" name="conflict_{{ loop.index0 }}" value="keep" checked>
+          <label for="keep_{{ loop.index0 }}">حفظ هر دو (افزودن «{{ conflict.name }} (imported)»)</label>
+        </div>
+        <div class="checkbox-item">
+          <input type="radio" id="replace_{{ loop.index0 }}" name="conflict_{{ loop.index0 }}" value="replace">
+          <label for="replace_{{ loop.index0 }}">جایگزینی مورد موجود</label>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+
+    <button type="submit" class="btn btn-success">اعمال و ادامهٔ بازیابی</button>
+    <a href="{{ url_for('backup_page') }}" class="btn btn-outline">انصراف</a>
+  </form>
+</div>
+{% endblock %}

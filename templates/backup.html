@@ -1,0 +1,107 @@
+{% extends 'base.html' %}
+{% block title %}پشتیبان‌گیری — مدیریت قطعات{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>💾 پشتیبان‌گیری و بازیابی</h1>
+</div>
+
+<div class="two-col">
+  {# ---------------- خروجی ---------------- #}
+  <div class="card">
+    <h2>📤 تهیهٔ پشتیبان (Export)</h2>
+    <p class="small muted">موارد موردنظر را انتخاب کنید؛ یک فایل ZIP با نام شامل تاریخ و ساعت جلالی دانلود می‌شود.</p>
+    <form method="post" action="{{ url_for('backup_export') }}">
+      <div class="checkbox-grid">
+        <div class="checkbox-item">
+          <input type="checkbox" id="ex_parts" name="parts" checked>
+          <label for="ex_parts">قطعات (با تاریخچهٔ خرید)</label>
+        </div>
+        <div class="checkbox-item">
+          <input type="checkbox" id="ex_projects" name="projects" checked>
+          <label for="ex_projects">پروژه‌ها</label>
+        </div>
+        <div class="checkbox-item">
+          <input type="checkbox" id="ex_ideas" name="ideas" checked>
+          <label for="ex_ideas">ایده‌ها</label>
+        </div>
+        <div class="checkbox-item">
+          <input type="checkbox" id="ex_images" name="images" checked>
+          <label for="ex_images">تصاویر</label>
+        </div>
+      </div>
+      <button type="submit" class="btn" style="margin-top:.8rem">دانلود پشتیبان</button>
+    </form>
+  </div>
+
+  {# ---------------- ورود ---------------- #}
+  <div class="card">
+    <h2>📥 بازیابی (Import)</h2>
+    <p class="small muted">یک فایل پشتیبان ZIP را انتخاب کنید. در حالت ادغام، خریدهای غیرتکراری به قطعات هم‌نام اضافه می‌شوند و برای پروژه/ایدهٔ هم‌نام با محتوای متفاوت، از شما پرسیده می‌شود.</p>
+    <form method="post" action="{{ url_for('backup_import') }}" enctype="multipart/form-data">
+      <div class="form-group">
+        <label for="backup_file">فایل پشتیبان</label>
+        <input type="file" id="backup_file" name="backup_file" accept=".zip" required>
+      </div>
+      <div class="form-group">
+        <label>موارد ورود</label>
+        <div class="checkbox-grid">
+          <div class="checkbox-item"><input type="checkbox" id="im_parts" name="parts" checked><label for="im_parts">قطعات</label></div>
+          <div class="checkbox-item"><input type="checkbox" id="im_projects" name="projects" checked><label for="im_projects">پروژه‌ها</label></div>
+          <div class="checkbox-item"><input type="checkbox" id="im_ideas" name="ideas" checked><label for="im_ideas">ایده‌ها</label></div>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>روش بازیابی</label>
+        <div class="checkbox-grid">
+          <div class="checkbox-item">
+            <input type="radio" id="st_merge" name="strategy" value="merge" checked>
+            <label for="st_merge">ادغام (افزودن در کنار موجود)</label>
+          </div>
+          <div class="checkbox-item">
+            <input type="radio" id="st_replace" name="strategy" value="replace">
+            <label for="st_replace">جایگزینی (پاک‌کردن و ورود)</label>
+          </div>
+        </div>
+      </div>
+      <button type="submit" class="btn"
+              onclick="return confirm('بازیابی شروع شود؟ در حالت جایگزینی، داده‌های انتخاب‌شده پاک می‌شوند.')">
+        بازیابی
+      </button>
+    </form>
+  </div>
+</div>
+
+{# ---------------- تاریخچه ---------------- #}
+<div class="card">
+  <h2>🕓 تاریخچهٔ پشتیبان‌گیری و بازیابی</h2>
+  {% if logs %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>نوع</th><th>نام فایل</th><th>جزئیات</th><th>تاریخ/ساعت</th><th>دانلود</th></tr>
+      </thead>
+      <tbody>
+        {% for log in logs %}
+        <tr>
+          <td>
+            {% if log.action == 'export' %}<span class="badge badge-success">خروجی</span>
+            {% else %}<span class="badge badge-warning">ورودی</span>{% endif %}
+          </td>
+          <td class="small">{{ log.filename or '—' }}</td>
+          <td class="small">{{ log.detail or '—' }}</td>
+          <td class="small">{{ log.created_at | jalali_dt }}</td>
+          <td>
+            {% if log.action == 'export' and log.filename %}
+            <a href="{{ url_for('backup_download', filename=log.filename) }}" class="btn btn-small btn-outline">دانلود</a>
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">هنوز پشتیبانی گرفته نشده است.</p>
+  {% endif %}
+</div>
+{% endblock %}

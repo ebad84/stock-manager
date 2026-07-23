@@ -22,6 +22,8 @@
        class="{{ 'active' if request.endpoint and request.endpoint.startswith('project') }}">پروژه‌ها</a>
     <a href="{{ url_for('ideas_list') }}"
        class="{{ 'active' if request.endpoint and request.endpoint.startswith('idea') }}">ایده‌ها</a>
+    <a href="{{ url_for('backup_page') }}"
+       class="{{ 'active' if request.endpoint and request.endpoint.startswith('backup') }}">پشتیبان</a>
   </nav>
 
   <div class="container">
