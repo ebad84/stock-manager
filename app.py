@@ -566,9 +566,11 @@ def project_detail(id):
     all_parts = Part.query.order_by(Part.name).all()
     images = ProjectImage.query.filter_by(project_id=id) \
         .order_by(ProjectImage.created_at.desc()).all()
+    organizations = Organization.query.order_by(Organization.is_self.desc(), Organization.name).all()
     return render_template('projects/detail.html', project=project,
                            project_parts=project_parts, total_cost=total_cost,
-                           all_parts=all_parts, images=images)
+                           all_parts=all_parts, images=images,
+                           organizations=organizations)
 
 
 @app.route('/projects/<int:id>/edit', methods=['GET', 'POST'])
@@ -605,18 +607,23 @@ def project_delete(id):
 def project_add_part(id):
     project = Project.query.get_or_404(id)
     part_id = request.form.get('part_id', type=int)
+    org_id = request.form.get('organization_id', type=int)
     qty = request.form.get('quantity_used', type=int) or 0
     part = db.session.get(Part, part_id) if part_id else None
+    org = db.session.get(Organization, org_id) if org_id else None
     if not part:
         flash('قطعه را انتخاب کنید.', 'error')
+    elif not org:
+        flash('سازمان را انتخاب کنید.', 'error')
     elif qty <= 0:
         flash('تعداد باید بزرگ‌تر از صفر باشد.', 'error')
-    elif qty > part.quantity_free:
-        flash(f'موجودی آزاد «{part.name}» فقط {part.quantity_free} عدد است.',
+    elif qty > part.free_for_org(org.id):
+        flash(f'موجودی آزاد «{part.name}» در «{org.name}» فقط {part.free_for_org(org.id)} عدد است.',
               'error')
     else:
         pp = ProjectPart(
-            project_id=project.id, part_id=part.id, quantity_used=qty,
+            project_id=project.id, part_id=part.id, organization_id=org.id,
+            quantity_used=qty,
             date_assigned=request.form.get('date_assigned', ''),
             notes=request.form.get('notes', ''),
         )
@@ -1050,8 +1057,12 @@ IMPORT_TMP_DIR = os.path.join(BACKUP_DIR, 'import_tmp')
 os.makedirs(IMPORT_TMP_DIR, exist_ok=True)
 
 
+def _to_fa_digits(s):
+    _FA = '۰۱۲۳۴۵۶۷۸۹'
+    return ''.join(_FA[int(c)] if c.isdigit() else c for c in str(s))
+
+
 def jalali_timestamp_filename(prefix='backup'):
-    """نام فایل پشتیبان با تاریخ جلالی و ساعت (برای یکتایی در بکاپ‌های متعددِ روزانه)."""
     now = datetime.now()
     jy, jm, jd = gregorian_to_jalali(now.year, now.month, now.day)
     return (f'{prefix}-{jy:04d}-{jm:02d}-{jd:02d}_'
@@ -1067,12 +1078,10 @@ def jalali_dt_filter(dt):
 
 
 def _image_fs_path(url_path):
-    """تبدیل مسیر URL تصویر (مثل /static/uploads/x.jpg) به مسیر فایل."""
     return os.path.join(BASEDIR, url_path.lstrip('/'))
 
 
 def _collect_image(url_path, image_files):
-    """افزودن تصویر و thumbnail آن به دیکشنری فایل‌های قابل‌ذخیره در ZIP."""
     if not url_path:
         return
     fs = _image_fs_path(url_path)
@@ -1087,17 +1096,26 @@ def _collect_image(url_path, image_files):
 
 
 def build_export_zip(include_parts, include_ideas, include_projects, include_images):
-    """ساخت فایل ZIP پشتیبان شامل داده‌ها و تصاویر انتخاب‌شده."""
+    """ساخت فایل ZIP پشتیبان. اکنون شامل سازمان‌ها و فاکتورها نیز هست."""
     data = {
-        'format_version': 1,
+        'format_version': 2,
         'exported_at': jalali_timestamp_filename('export').replace('.zip', ''),
-        'tags': [], 'parts': [], 'projects': [], 'ideas': [],
+        'organizations': [], 'tags': [], 'parts': [],
+        'projects': [], 'ideas': [], 'invoices': [],
     }
     image_files = {}
+
+    # سازمان‌ها
+    for org in Organization.query.order_by(Organization.id).all():
+        data['organizations'].append({
+            'name': org.name, 'is_self': org.is_self,
+            'created_at': org.created_at.isoformat() if org.created_at else '',
+        })
 
     if include_parts:
         for tag in Tag.query.order_by(Tag.name).all():
             data['tags'].append({'name': tag.name, 'color': tag.color})
+
         for part in Part.query.order_by(Part.id).all():
             pdata = {
                 'name': part.name,
@@ -1110,6 +1128,7 @@ def build_export_zip(include_parts, include_ideas, include_projects, include_ima
                 pdata['image'] = os.path.basename(part.image_path)
                 _collect_image(part.image_path, image_files)
             for p in part.purchases.order_by(Purchase.id).all():
+                org_name = p.organization.name if p.organization else ''
                 pdata['purchases'].append({
                     'purchase_date': p.purchase_date or '',
                     'quantity': p.quantity,
@@ -1118,6 +1137,7 @@ def build_export_zip(include_parts, include_ideas, include_projects, include_ima
                     'vendor': p.vendor or '',
                     'link': p.link or '',
                     'notes': p.notes or '',
+                    'organization_name': org_name,
                 })
             data['parts'].append(pdata)
 
@@ -1129,8 +1149,7 @@ def build_export_zip(include_parts, include_ideas, include_projects, include_ima
                 'status': project.status or 'active',
                 'started_at': project.started_at or '',
                 'completed_at': project.completed_at or '',
-                'images': [],
-                'parts': [],
+                'images': [], 'parts': [],
             }
             for img in project.images.all():
                 prj['images'].append({
@@ -1140,12 +1159,14 @@ def build_export_zip(include_parts, include_ideas, include_projects, include_ima
                 if include_images:
                     _collect_image(img.image_path, image_files)
             for pp in project.parts.all():
+                org_name = pp.organization.name if pp.organization else ''
                 prj['parts'].append({
                     'part_name': pp.part.name if pp.part else '',
                     'quantity_used': pp.quantity_used,
                     'quantity_returned': pp.quantity_returned,
                     'date_assigned': pp.date_assigned or '',
                     'notes': pp.notes or '',
+                    'organization_name': org_name,
                 })
             data['projects'].append(prj)
 
@@ -1162,6 +1183,34 @@ def build_export_zip(include_parts, include_ideas, include_projects, include_ima
                 })
             data['ideas'].append(idata)
 
+    # فاکتورها
+    for inv in Invoice.query.order_by(Invoice.id).all():
+        inv_data = {
+            'organization_name': inv.organization.name if inv.organization else '',
+            'invoice_date': inv.invoice_date or '',
+            'cost_date': inv.cost_date or '',
+            'receipt_date': inv.receipt_date or '',
+            'received': inv.received,
+            'notes': inv.notes or '',
+            'invoice_image': None, 'receipt_image': None,
+            'items': [],
+        }
+        if include_images and inv.invoice_image_path:
+            inv_data['invoice_image'] = os.path.basename(inv.invoice_image_path)
+            _collect_image(inv.invoice_image_path, image_files)
+        if include_images and inv.receipt_image_path:
+            inv_data['receipt_image'] = os.path.basename(inv.receipt_image_path)
+            _collect_image(inv.receipt_image_path, image_files)
+        for item in inv.items.all():
+            inv_data['items'].append({
+                'part_name': item.part.name if item.part else '',
+                'quantity': item.quantity,
+                'unit_price': item.unit_price,
+                'total_price': item.total_price,
+                'notes': item.notes or '',
+            })
+        data['invoices'].append(inv_data)
+
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
         zf.writestr('data.json', json.dumps(data, ensure_ascii=False, indent=2))
@@ -1169,8 +1218,18 @@ def build_export_zip(include_parts, include_ideas, include_projects, include_ima
             zf.write(fspath, arcname)
     buf.seek(0)
     counts = {'parts': len(data['parts']), 'projects': len(data['projects']),
-              'ideas': len(data['ideas'])}
+              'ideas': len(data['ideas']), 'invoices': len(data['invoices'])}
     return buf, len(image_files), counts
+
+
+def _auto_backup():
+    """بکاپ خودکار از همهٔ داده‌ها + تصاویر. فایل ZIP در BACKUP_DIR ذخیره می‌شود."""
+    buf, _, _ = build_export_zip(True, True, True, True)
+    fname = jalali_timestamp_filename('auto-backup')
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    with open(os.path.join(BACKUP_DIR, fname), 'wb') as f:
+        f.write(buf.getvalue())
+    return fname
 
 
 def _read_data_json(zip_path):
@@ -1181,7 +1240,6 @@ def _read_data_json(zip_path):
 
 
 def _extract_images_from_zip(zip_path):
-    """استخراج تصاویر پشتیبان به پوشهٔ uploads (بدون رونویسی روی فایل موجود)."""
     os.makedirs(UPLOAD_FOLDER, exist_ok=True)
     count = 0
     with zipfile.ZipFile(zip_path, 'r') as zf:
@@ -1198,161 +1256,6 @@ def _extract_images_from_zip(zip_path):
     return count
 
 
-def _purchase_is_duplicate(part_id, purch):
-    return Purchase.query.filter_by(
-        part_id=part_id,
-        purchase_date=purch.get('purchase_date', ''),
-        quantity=purch.get('quantity', 0),
-        unit_price=purch.get('unit_price', 0),
-        total_price=purch.get('total_price', 0),
-        vendor=purch.get('vendor', ''),
-    ).first() is not None
-
-
-def _add_purchases(part_id, purchases):
-    """افزودن خریدهای غیرتکراری به یک قطعه؛ تعداد اضافه‌شده را برمی‌گرداند."""
-    added = 0
-    for purch in purchases:
-        if not _purchase_is_duplicate(part_id, purch):
-            db.session.add(Purchase(
-                part_id=part_id,
-                purchase_date=purch.get('purchase_date', ''),
-                quantity=purch.get('quantity', 0),
-                unit_price=purch.get('unit_price', 0),
-                total_price=purch.get('total_price', 0),
-                vendor=purch.get('vendor', ''),
-                link=purch.get('link', ''),
-                notes=purch.get('notes', ''),
-            ))
-            added += 1
-    return added
-
-
-def _create_part(pdata):
-    part = Part(name=pdata['name'], description=pdata.get('description', ''))
-    if pdata.get('image'):
-        part.image_path = '/static/uploads/' + pdata['image']
-    db.session.add(part)
-    db.session.commit()
-    for tag_name in pdata.get('tags', []):
-        tag = Tag.query.filter_by(name=tag_name).first()
-        if tag:
-            part.tags.append(tag)
-    _add_purchases(part.id, pdata.get('purchases', []))
-    db.session.commit()
-    return part
-
-
-def _project_signature(prj):
-    parts_sig = tuple(sorted(
-        (p.get('part_name', ''), p.get('quantity_used', 0), p.get('quantity_returned', 0))
-        for p in prj.get('parts', [])))
-    return (prj.get('description', ''), prj.get('status', ''),
-            prj.get('started_at', ''), prj.get('completed_at', ''), parts_sig)
-
-
-def _existing_project_signature(project):
-    parts_sig = tuple(sorted(
-        (pp.part.name if pp.part else '', pp.quantity_used, pp.quantity_returned)
-        for pp in project.parts.all()))
-    return (project.description or '', project.status or '',
-            project.started_at or '', project.completed_at or '', parts_sig)
-
-
-def _idea_signature(idea_data):
-    parts_sig = tuple(sorted(
-        ((p.get('part_name') or p.get('part_name_manual') or ''),
-         p.get('quantity_needed', 0), p.get('estimated_price', 0))
-        for p in idea_data.get('parts', [])))
-    return (idea_data.get('description', ''), parts_sig)
-
-
-def _existing_idea_signature(idea):
-    parts_sig = tuple(sorted(
-        (ip.display_name, ip.quantity_needed, ip.estimated_price)
-        for ip in idea.parts.all()))
-    return (idea.description or '', parts_sig)
-
-
-def _create_project(prj, name_suffix=''):
-    project = Project(
-        name=prj['name'] + name_suffix,
-        description=prj.get('description', ''),
-        status=prj.get('status', 'active'),
-        started_at=prj.get('started_at', ''),
-        completed_at=prj.get('completed_at', ''),
-    )
-    db.session.add(project)
-    db.session.flush()
-    for img in prj.get('images', []):
-        if img.get('image'):
-            db.session.add(ProjectImage(
-                project_id=project.id,
-                image_path='/static/uploads/' + img['image'],
-                caption=img.get('caption', ''),
-            ))
-    for pp in prj.get('parts', []):
-        part = Part.query.filter_by(name=pp.get('part_name', '')).first()
-        if part:
-            db.session.add(ProjectPart(
-                project_id=project.id, part_id=part.id,
-                quantity_used=pp.get('quantity_used', 0),
-                quantity_returned=pp.get('quantity_returned', 0),
-                date_assigned=pp.get('date_assigned', ''),
-                notes=pp.get('notes', ''),
-            ))
-    db.session.commit()
-    return project
-
-
-def _create_idea(idea_data, title_suffix=''):
-    idea = Idea(title=idea_data['title'] + title_suffix,
-                description=idea_data.get('description', ''))
-    db.session.add(idea)
-    db.session.flush()
-    for ip in idea_data.get('parts', []):
-        part = None
-        manual_name = ip.get('part_name_manual') or ''
-        if ip.get('part_name'):
-            part = Part.query.filter_by(name=ip['part_name']).first()
-            if not part:
-                manual_name = ip['part_name']  # قطعه در مقصد نیست → نام به‌صورت دستی نگه داشته شود
-        db.session.add(IdeaPart(
-            idea_id=idea.id,
-            part_id=part.id if part else None,
-            part_name_manual=manual_name if not part else '',
-            quantity_needed=ip.get('quantity_needed', 1),
-            estimated_price=ip.get('estimated_price', 0),
-            notes=ip.get('notes', ''),
-        ))
-    db.session.commit()
-    return idea
-
-
-def _detect_conflicts(data, options):
-    """یافتن پروژه‌ها/ایده‌های هم‌نام با محتوای متفاوت (برای پرسش از کاربر)."""
-    conflicts = []
-    if options.get('projects'):
-        for prj in data.get('projects', []):
-            existing = Project.query.filter_by(name=prj['name']).first()
-            if existing and _existing_project_signature(existing) != _project_signature(prj):
-                conflicts.append({
-                    'type': 'project', 'name': prj['name'],
-                    'existing_summary': (existing.description or '')[:120],
-                    'new_summary': (prj.get('description', '') or '')[:120],
-                })
-    if options.get('ideas'):
-        for idea_data in data.get('ideas', []):
-            existing = Idea.query.filter_by(title=idea_data['title']).first()
-            if existing and _existing_idea_signature(existing) != _idea_signature(idea_data):
-                conflicts.append({
-                    'type': 'idea', 'name': idea_data['title'],
-                    'existing_summary': (existing.description or '')[:120],
-                    'new_summary': (idea_data.get('description', '') or '')[:120],
-                })
-    return conflicts
-
-
 def _wipe_selected(options):
     """پاک‌کردن دسته‌های انتخاب‌شده (برای حالت جایگزینی)."""
     if options.get('parts') or options.get('projects'):
@@ -1364,132 +1267,197 @@ def _wipe_selected(options):
         IdeaPart.query.delete()
     if options.get('parts'):
         Purchase.query.delete()
+        InvoiceItem.query.delete()
+        Invoice.query.delete()
         db.session.execute(part_tag.delete())
+        Tag.query.delete()
     db.session.commit()
     if options.get('projects'):
         Project.query.delete()
     if options.get('ideas'):
         Idea.query.delete()
     if options.get('parts'):
+        Invoice.query.delete()
+        Organization.query.delete()
         Part.query.delete()
+    BackupLog.query.delete()
     db.session.commit()
 
 
-def perform_import(data, options, conflict_choices):
-    """اجرای بازیابی داده‌ها. conflict_choices: {(type, name): 'keep'|'replace'}."""
+def _stats_summary(stats):
+    parts = []
+    for k, label in [
+        ('parts_created', 'قطعه'),
+        ('purchases_added', 'خرید'),
+        ('projects_created', 'پروژه'),
+        ('ideas_created', 'ایده'),
+        ('invoices_created', 'فاکتور'),
+        ('orgs_created', 'سازمان'),
+    ]:
+        if stats.get(k):
+            parts.append(f'{stats[k]} {label}')
+    return '، '.join(parts) if parts else 'مورد جدیدی اضافه نشد'
+
+
+def perform_import(data, options, _conflict_choices_unused=None):
+    """اجرای بازیابی (جایگزینی). داده‌ها را از data می‌سازد — بدون ادغام/تعارض."""
     stats = {
-        'tags_created': 0, 'parts_created': 0, 'parts_merged': 0, 'purchases_added': 0,
-        'projects_created': 0, 'projects_replaced': 0, 'projects_kept': 0, 'projects_skipped': 0,
-        'ideas_created': 0, 'ideas_replaced': 0, 'ideas_kept': 0, 'ideas_skipped': 0,
+        'tags_created': 0, 'parts_created': 0, 'purchases_added': 0,
+        'projects_created': 0, 'ideas_created': 0,
+        'invoices_created': 0, 'orgs_created': 0,
     }
+
+    # پاک‌سازی پیشگیرانه قبل از بازسازی
+    db.session.execute(part_tag.delete())
+    Tag.query.delete()
+    db.session.commit()
 
     # تگ‌ها
     for tag_data in data.get('tags', []):
-        if not Tag.query.filter_by(name=tag_data['name']).first():
-            db.session.add(Tag(name=tag_data['name'], color=tag_data.get('color', '#8b5e3c')))
-            stats['tags_created'] += 1
+        db.session.add(Tag(name=tag_data['name'], color=tag_data.get('color', '#8b5e3c')))
+        stats['tags_created'] += 1
+
+    # سازمان‌ها
+    name_to_org_id = {}
+    for od in data.get('organizations', []):
+        org = Organization(name=od['name'], is_self=od.get('is_self', False))
+        db.session.add(org)
+        db.session.flush()
+        name_to_org_id[od['name']] = org.id
+        stats['orgs_created'] += 1
+
     db.session.commit()
 
-    # قطعات (ادغام خریدهای غیرتکراری در قطعات هم‌نام)
+    # قطعات
     if options.get('parts'):
+        name_to_part_id = {}
         for pdata in data.get('parts', []):
-            existing = Part.query.filter_by(name=pdata['name']).first()
-            if existing:
-                stats['purchases_added'] += _add_purchases(existing.id, pdata.get('purchases', []))
-                for tag_name in pdata.get('tags', []):
-                    tag = Tag.query.filter_by(name=tag_name).first()
-                    if tag and tag not in existing.tags:
-                        existing.tags.append(tag)
-                if not existing.image_path and pdata.get('image'):
-                    existing.image_path = '/static/uploads/' + pdata['image']
-                stats['parts_merged'] += 1
-            else:
-                _create_part(pdata)
-                stats['parts_created'] += 1
+            part = Part(name=pdata['name'], description=pdata.get('description', ''))
+            if pdata.get('image'):
+                part.image_path = '/static/uploads/' + pdata['image']
+            db.session.add(part)
+            db.session.flush()
+            name_to_part_id[pdata['name']] = part.id
+            stats['parts_created'] += 1
+            # تگ‌ها
+            for tag_name in pdata.get('tags', []):
+                tag = Tag.query.filter_by(name=tag_name).first()
+                if tag:
+                    part.tags.append(tag)
+            # خریدها
+            for purch in pdata.get('purchases', []):
+                org_name = purch.get('organization_name', '')
+                org_id = name_to_org_id.get(org_name)
+                db.session.add(Purchase(
+                    part_id=part.id,
+                    organization_id=org_id,
+                    purchase_date=purch.get('purchase_date', ''),
+                    quantity=purch.get('quantity', 0),
+                    unit_price=purch.get('unit_price', 0),
+                    total_price=purch.get('total_price', 0),
+                    vendor=purch.get('vendor', ''),
+                    link=purch.get('link', ''),
+                    notes=purch.get('notes', ''),
+                ))
+                stats['purchases_added'] += 1
+        db.session.commit()
+
+    # فاکتورها
+    for inv_data in data.get('invoices', []):
+        org_name = inv_data.get('organization_name', '')
+        org_id = name_to_org_id.get(org_name)
+        if not org_id:
+            continue
+        invoice = Invoice(
+            organization_id=org_id,
+            invoice_date=inv_data.get('invoice_date', ''),
+            cost_date=inv_data.get('cost_date', ''),
+            receipt_date=inv_data.get('receipt_date', ''),
+            received=inv_data.get('received', False),
+            notes=inv_data.get('notes', ''),
+        )
+        if inv_data.get('invoice_image'):
+            invoice.invoice_image_path = '/static/uploads/' + inv_data['invoice_image']
+        if inv_data.get('receipt_image'):
+            invoice.receipt_image_path = '/static/uploads/' + inv_data['receipt_image']
+        db.session.add(invoice)
+        db.session.flush()
+        stats['invoices_created'] += 1
+        for item_data in inv_data.get('items', []):
+            pid = name_to_part_id.get(item_data.get('part_name', ''))
+            if pid:
+                db.session.add(InvoiceItem(
+                    invoice_id=invoice.id, part_id=pid,
+                    quantity=item_data.get('quantity', 0),
+                    unit_price=item_data.get('unit_price', 0),
+                    total_price=item_data.get('total_price', 0),
+                    notes=item_data.get('notes', ''),
+                ))
         db.session.commit()
 
     # پروژه‌ها
     if options.get('projects'):
         for prj in data.get('projects', []):
-            existing = Project.query.filter_by(name=prj['name']).first()
-            if existing:
-                if _existing_project_signature(existing) == _project_signature(prj):
-                    stats['projects_skipped'] += 1
-                    continue
-                choice = conflict_choices.get(('project', prj['name']), 'keep')
-                if choice == 'replace':
-                    Idea.query.filter_by(converted_to_project_id=existing.id) \
-                        .update({'converted_to_project_id': None})
-                    db.session.delete(existing)
-                    db.session.commit()
-                    _create_project(prj)
-                    stats['projects_replaced'] += 1
-                else:
-                    _create_project(prj, name_suffix=' (imported)')
-                    stats['projects_kept'] += 1
-            else:
-                _create_project(prj)
-                stats['projects_created'] += 1
+            project = Project(
+                name=prj['name'],
+                description=prj.get('description', ''),
+                status=prj.get('status', 'active'),
+                started_at=prj.get('started_at', ''),
+                completed_at=prj.get('completed_at', ''),
+            )
+            db.session.add(project)
+            db.session.flush()
+            stats['projects_created'] += 1
+            for img in prj.get('images', []):
+                if img.get('image'):
+                    db.session.add(ProjectImage(
+                        project_id=project.id,
+                        image_path='/static/uploads/' + img['image'],
+                        caption=img.get('caption', ''),
+                    ))
+            for pp in prj.get('parts', []):
+                pid = name_to_part_id.get(pp.get('part_name', ''))
+                if pid:
+                    org_name_pp = pp.get('organization_name', '')
+                    p_org_id = name_to_org_id.get(org_name_pp)
+                    db.session.add(ProjectPart(
+                        project_id=project.id, part_id=pid,
+                        organization_id=p_org_id,
+                        quantity_used=pp.get('quantity_used', 0),
+                        quantity_returned=pp.get('quantity_returned', 0),
+                        date_assigned=pp.get('date_assigned', ''),
+                        notes=pp.get('notes', ''),
+                    ))
+            db.session.commit()
 
     # ایده‌ها
     if options.get('ideas'):
         for idea_data in data.get('ideas', []):
-            existing = Idea.query.filter_by(title=idea_data['title']).first()
-            if existing:
-                if _existing_idea_signature(existing) == _idea_signature(idea_data):
-                    stats['ideas_skipped'] += 1
-                    continue
-                choice = conflict_choices.get(('idea', idea_data['title']), 'keep')
-                if choice == 'replace':
-                    db.session.delete(existing)
-                    db.session.commit()
-                    _create_idea(idea_data)
-                    stats['ideas_replaced'] += 1
-                else:
-                    _create_idea(idea_data, title_suffix=' (imported)')
-                    stats['ideas_kept'] += 1
-            else:
-                _create_idea(idea_data)
-                stats['ideas_created'] += 1
+            idea = Idea(
+                title=idea_data['title'],
+                description=idea_data.get('description', ''),
+            )
+            db.session.add(idea)
+            db.session.flush()
+            stats['ideas_created'] += 1
+            for ip in idea_data.get('parts', []):
+                part = None
+                manual_name = ip.get('part_name_manual') or ''
+                if ip.get('part_name'):
+                    part = db.session.get(Part, name_to_part_id.get(ip['part_name'])) if ip['part_name'] in (name_to_part_id or {}) else None
+                db.session.add(IdeaPart(
+                    idea_id=idea.id,
+                    part_id=part.id if part else None,
+                    part_name_manual=manual_name if not part else '',
+                    quantity_needed=ip.get('quantity_needed', 1),
+                    estimated_price=ip.get('estimated_price', 0),
+                    notes=ip.get('notes', ''),
+                ))
+            db.session.commit()
 
     return stats
 
 
-def _stats_summary(stats):
-    parts = []
-    if stats['parts_created']:
-        parts.append(f"{stats['parts_created']} قطعهٔ جدید")
-    if stats['parts_merged']:
-        parts.append(f"{stats['parts_merged']} قطعه ادغام شد")
-    if stats['purchases_added']:
-        parts.append(f"{stats['purchases_added']} خرید اضافه شد")
-    if stats['projects_created']:
-        parts.append(f"{stats['projects_created']} پروژهٔ جدید")
-    if stats['projects_kept']:
-        parts.append(f"{stats['projects_kept']} پروژه با پسوند imported حفظ شد")
-    if stats['projects_replaced']:
-        parts.append(f"{stats['projects_replaced']} پروژه جایگزین شد")
-    if stats['projects_skipped']:
-        parts.append(f"{stats['projects_skipped']} پروژهٔ تکراری رد شد")
-    if stats['ideas_created']:
-        parts.append(f"{stats['ideas_created']} ایدهٔ جدید")
-    if stats['ideas_kept']:
-        parts.append(f"{stats['ideas_kept']} ایده با پسوند imported حفظ شد")
-    if stats['ideas_replaced']:
-        parts.append(f"{stats['ideas_replaced']} ایده جایگزین شد")
-    if stats['ideas_skipped']:
-        parts.append(f"{stats['ideas_skipped']} ایدهٔ تکراری رد شد")
-    return '، '.join(parts) if parts else 'مورد جدیدی اضافه نشد'
-
-
-def _log_import(filename, stats, mode):
-    detail = f'[{mode}] ' + _stats_summary(stats)
-    db.session.add(BackupLog(action='import', filename=filename or '',
-                             detail=detail, created_at=datetime.now()))
-    db.session.commit()
-
-
-# --- routeهای پشتیبان‌گیری ---
 @app.route('/backup')
 def backup_page():
     logs = BackupLog.query.order_by(BackupLog.created_at.desc()).limit(100).all()
@@ -1514,7 +1482,7 @@ def backup_export():
         f.write(buf.getvalue())
 
     detail = (f"قطعات: {counts['parts']}، پروژه‌ها: {counts['projects']}، "
-              f"ایده‌ها: {counts['ideas']}، تصاویر: {image_count}")
+              f"ایده‌ها: {counts['ideas']}، فاکتورها: {counts['invoices']}، تصاویر: {image_count}")
     db.session.add(BackupLog(action='export', filename=filename,
                              detail=detail, created_at=datetime.now()))
     db.session.commit()
@@ -1532,16 +1500,6 @@ def backup_import():
         flash('لطفاً یک فایل پشتیبان انتخاب کنید.', 'error')
         return redirect(url_for('backup_page'))
 
-    options = {
-        'parts': 'parts' in request.form,
-        'ideas': 'ideas' in request.form,
-        'projects': 'projects' in request.form,
-        'strategy': request.form.get('strategy', 'merge'),
-    }
-    if not (options['parts'] or options['ideas'] or options['projects']):
-        flash('حداقل یک مورد را برای ورود انتخاب کنید.', 'error')
-        return redirect(url_for('backup_page'))
-
     os.makedirs(IMPORT_TMP_DIR, exist_ok=True)
     tmp_name = uuid.uuid4().hex + '.zip'
     tmp_path = os.path.join(IMPORT_TMP_DIR, tmp_name)
@@ -1556,63 +1514,38 @@ def backup_import():
 
     original_filename = file.filename
 
-    if options['strategy'] == 'replace':
-        _wipe_selected(options)
-        stats = perform_import(data, options, {})
-        img_count = _extract_images_from_zip(tmp_path)
-        _log_import(original_filename, stats, f'جایگزینی (+{img_count} تصویر)')
-        os.remove(tmp_path)
-        flash('بازیابی (جایگزینی) انجام شد. ' + _stats_summary(stats), 'success')
-        return redirect(url_for('backup_page'))
+    # بکاپ خودکار از داده‌های فعلی
+    try:
+        backup_filename = _auto_backup()
+    except Exception:
+        backup_filename = None
 
-    # حالت ادغام: بررسی تعارض نام با محتوای متفاوت
-    conflicts = _detect_conflicts(data, options)
-    if not conflicts:
-        stats = perform_import(data, options, {})
-        img_count = _extract_images_from_zip(tmp_path)
-        _log_import(original_filename, stats, f'ادغام (+{img_count} تصویر)')
-        os.remove(tmp_path)
-        flash('بازیابی (ادغام) انجام شد. ' + _stats_summary(stats), 'success')
-        return redirect(url_for('backup_page'))
+    # پاک‌کردن همهٔ داده‌ها
+    _wipe_selected({'parts': True, 'projects': True, 'ideas': True})
+    _extract_images_from_zip(tmp_path)
 
-    # تعارض وجود دارد → صفحهٔ حل تعارض
-    session['import_tmp_path'] = tmp_path
-    session['import_options'] = options
-    session['import_original_filename'] = original_filename
-    session['import_conflicts'] = conflicts
-    return render_template('import_conflicts.html', conflicts=conflicts)
+    # بازسازی از فایل پشتیبان آپلودی
+    stats = perform_import(data, {'parts': True, 'projects': True, 'ideas': True}, {})
 
-
-@app.route('/backup/import/resolve', methods=['POST'])
-def backup_import_resolve():
-    tmp_path = session.get('import_tmp_path')
-    options = session.get('import_options')
-    original_filename = session.get('import_original_filename', 'import')
-    conflicts = session.get('import_conflicts', [])
-    if not tmp_path or not options or not os.path.exists(tmp_path):
-        flash('نشست بازیابی منقضی شده است؛ لطفاً دوباره تلاش کنید.', 'error')
-        return redirect(url_for('backup_page'))
-
-    conflict_choices = {}
-    for i, conflict in enumerate(conflicts):
-        choice = request.form.get(f'conflict_{i}', 'keep')
-        conflict_choices[(conflict['type'], conflict['name'])] = choice
-
-    data = _read_data_json(tmp_path)
-    stats = perform_import(data, options, conflict_choices)
-    img_count = _extract_images_from_zip(tmp_path)
-    _log_import(original_filename, stats, f'ادغام با حل تعارض (+{img_count} تصویر)')
+    detail = f"جایگزینی کامل: {_stats_summary(stats)}"
+    if backup_filename:
+        detail += f' | بکاپ خودکار: {backup_filename}'
+    db.session.add(BackupLog(action='import', filename=original_filename or '',
+                             detail=detail, created_at=datetime.now()))
+    db.session.commit()
     os.remove(tmp_path)
-    for key in ('import_tmp_path', 'import_options',
-                'import_original_filename', 'import_conflicts'):
-        session.pop(key, None)
-    flash('بازیابی انجام شد. ' + _stats_summary(stats), 'success')
+
+    msg = 'بازیابی (جایگزینی کامل) انجام شد. '
+    msg += _stats_summary(stats)
+    if backup_filename:
+        msg += f' یک بکاپ خودکار از وضعیت قبلی با نام «{backup_filename}» ذخیره شد (برای بازگشت از بخش دانلودها).'
+    flash(msg, 'success')
     return redirect(url_for('backup_page'))
 
 
 @app.route('/backup/download/<path:filename>')
 def backup_download(filename):
-    safe = os.path.basename(filename)  # جلوگیری از path traversal
+    safe = os.path.basename(filename)
     path = os.path.join(BACKUP_DIR, safe)
     if not os.path.exists(path):
         abort(404)
