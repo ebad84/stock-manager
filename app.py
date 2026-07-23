@@ -24,8 +24,9 @@ from flask import (Flask, abort, flash, redirect, render_template, request, send
 from PIL import Image
 from sqlalchemy import func
 
-from models import (BackupLog, Idea, IdeaPart, Part, Project, ProjectImage,
-                    ProjectPart, Purchase, Tag, db, part_tag)
+from models import (BackupLog, Idea, IdeaPart, Invoice, InvoiceItem,
+                    Organization, Part, Project, ProjectImage, ProjectPart,
+                    Purchase, Tag, db, part_tag)
 
 # ---------------------------------------------------------------------------
 # پیکربندی
@@ -245,6 +246,16 @@ def extract_image_from_url(url):
         return None
 
 
+def get_self_org():
+    """سازمان پیش‌فرض «خودم» را برمی‌گرداند (در صورت نبودن می‌سازد)."""
+    org = Organization.query.filter_by(is_self=True).first()
+    if not org:
+        org = Organization(name='قطعات شخصی من', is_self=True)
+        db.session.add(org)
+        db.session.commit()
+    return org
+
+
 def purchase_from_form(part_id, form):
     """ساخت یک Purchase از فرم؛ اگر تعداد > 0 نباشد None برمی‌گرداند.
 
@@ -262,6 +273,7 @@ def purchase_from_form(part_id, form):
         total = qty * unit
     return Purchase(
         part_id=part_id,
+        organization_id=get_self_org().id,
         purchase_date=form.get('purchase_date', ''),
         quantity=qty,
         unit_price=unit,
@@ -276,6 +288,10 @@ def purchase_from_form(part_id, form):
 # Seed
 # ---------------------------------------------------------------------------
 def seed_db():
+    # سازمان پیش‌فرض «خودم»
+    if not Organization.query.filter_by(is_self=True).first():
+        db.session.add(Organization(name='قطعات شخصی من', is_self=True))
+        db.session.commit()
     if Tag.query.count() == 0:
         defaults = [
             ('میکروکنترلر', '#5b6af5'),
@@ -319,6 +335,7 @@ def dashboard():
 def parts_list():
     q = request.args.get('q', '').strip()
     tag_id = request.args.get('tag_id', type=int)
+    org_id = request.args.get('org_id', type=int)
     query = Part.query
     if q:
         like = f'%{q}%'
@@ -326,10 +343,19 @@ def parts_list():
             db.or_(Part.name.ilike(like), Part.description.ilike(like)))
     if tag_id:
         query = query.filter(Part.tags.any(Tag.id == tag_id))
+    if org_id:
+        purch_ids = db.session.query(Purchase.part_id).filter(
+            Purchase.organization_id == org_id)
+        inv_ids = db.session.query(InvoiceItem.part_id).join(Invoice).filter(
+            Invoice.organization_id == org_id)
+        query = query.filter(db.or_(Part.id.in_(purch_ids), Part.id.in_(inv_ids)))
     parts = query.order_by(Part.created_at.desc()).all()
     tags = Tag.query.order_by(Tag.name).all()
+    orgs = Organization.query.order_by(Organization.is_self.desc(), Organization.name).all()
+    selected_org = db.session.get(Organization, org_id) if org_id else None
     return render_template('parts/list.html', parts=parts, tags=tags,
-                           q=q, tag_id=tag_id)
+                           q=q, tag_id=tag_id, orgs=orgs, org_id=org_id,
+                           selected_org=selected_org)
 
 
 @app.route('/parts/new', methods=['GET', 'POST'])
@@ -365,8 +391,9 @@ def part_detail(id):
     part = Part.query.get_or_404(id)
     purchases = part.purchases.order_by(Purchase.id.desc()).all()
     usages = ProjectPart.query.filter_by(part_id=id).all()
+    org_stock = part.orgs_with_stock()
     return render_template('parts/detail.html', part=part,
-                           purchases=purchases, usages=usages)
+                           purchases=purchases, usages=usages, org_stock=org_stock)
 
 
 @app.route('/parts/<int:id>/edit', methods=['GET', 'POST'])
@@ -816,6 +843,203 @@ def idea_convert(id):
     db.session.commit()
     flash(f'ایده به پروژه تبدیل شد ({added} قطعه اضافه شد).', 'success')
     return redirect(url_for('project_detail', id=project.id))
+
+
+# ---------------------------------------------------------------------------
+# سازمان‌ها (Organizations)
+# ---------------------------------------------------------------------------
+@app.route('/organizations')
+def organizations_list():
+    orgs = Organization.query.order_by(Organization.is_self.desc(), Organization.name).all()
+    org_data = []
+    all_parts = Part.query.all()
+    for org in orgs:
+        invoice_count = org.invoices.count()
+        part_count = sum(1 for p in all_parts if p.stock_for_org(org.id) > 0)
+        org_data.append((org, invoice_count, part_count))
+    return render_template('organizations/list.html', org_data=org_data)
+
+
+@app.route('/organizations/add', methods=['POST'])
+def organization_add():
+    name = request.form.get('name', '').strip()
+    if not name:
+        flash('نام سازمان الزامی است.', 'error')
+    elif Organization.query.filter_by(name=name).first():
+        flash('سازمانی با این نام وجود دارد.', 'error')
+    else:
+        db.session.add(Organization(name=name))
+        db.session.commit()
+        flash('سازمان اضافه شد.', 'success')
+    return redirect(url_for('organizations_list'))
+
+
+@app.route('/organizations/<int:id>/edit', methods=['POST'])
+def organization_edit(id):
+    org = Organization.query.get_or_404(id)
+    name = request.form.get('name', '').strip()
+    if not name:
+        flash('نام سازمان الزامی است.', 'error')
+    elif Organization.query.filter(Organization.name == name, Organization.id != id).first():
+        flash('سازمانی با این نام وجود دارد.', 'error')
+    else:
+        org.name = name
+        db.session.commit()
+        flash('سازمان به‌روزرسانی شد.', 'success')
+    return redirect(url_for('organizations_list'))
+
+
+@app.route('/organizations/<int:id>/delete', methods=['POST'])
+def organization_delete(id):
+    org = Organization.query.get_or_404(id)
+    if org.is_self:
+        flash('سازمان شخصی قابل حذف نیست.', 'error')
+    elif org.invoices.count() > 0:
+        flash('این سازمان فاکتور دارد و قابل حذف نیست.', 'error')
+    else:
+        Purchase.query.filter_by(organization_id=id).update({'organization_id': None})
+        ProjectPart.query.filter_by(organization_id=id).update({'organization_id': None})
+        db.session.delete(org)
+        db.session.commit()
+        flash('سازمان حذف شد.', 'success')
+    return redirect(url_for('organizations_list'))
+
+
+# ---------------------------------------------------------------------------
+# فاکتورها (Invoices)
+# ---------------------------------------------------------------------------
+@app.route('/invoices')
+def invoices_list():
+    org_id = request.args.get('org_id', type=int)
+    query = Invoice.query
+    if org_id:
+        query = query.filter(Invoice.organization_id == org_id)
+    invoices = query.order_by(Invoice.created_at.desc()).all()
+    orgs = Organization.query.order_by(Organization.is_self.desc(), Organization.name).all()
+    return render_template('invoices/list.html', invoices=invoices, orgs=orgs, org_id=org_id)
+
+
+@app.route('/invoices/new', methods=['GET', 'POST'])
+def invoice_new():
+    if request.method == 'POST':
+        org_id = request.form.get('organization_id', type=int)
+        org = db.session.get(Organization, org_id) if org_id else None
+        if not org:
+            flash('سازمان را انتخاب کنید.', 'error')
+            return redirect(url_for('invoice_new'))
+        invoice = Invoice(
+            organization_id=org.id,
+            invoice_date=request.form.get('invoice_date', ''),
+            cost_date=request.form.get('cost_date', ''),
+            receipt_date=request.form.get('receipt_date', ''),
+            received='received' in request.form,
+            notes=request.form.get('notes', ''),
+        )
+        inv_img = save_upload(request.files.get('invoice_image'))
+        if inv_img:
+            invoice.invoice_image_path = inv_img
+        rec_img = save_upload(request.files.get('receipt_image'))
+        if rec_img:
+            invoice.receipt_image_path = rec_img
+        db.session.add(invoice)
+        db.session.commit()
+        flash('فاکتور ساخته شد؛ حالا قطعات آن را اضافه کنید.', 'success')
+        return redirect(url_for('invoice_detail', id=invoice.id))
+    orgs = Organization.query.order_by(Organization.is_self.desc(), Organization.name).all()
+    return render_template('invoices/form.html', invoice=None, orgs=orgs)
+
+
+@app.route('/invoices/<int:id>')
+def invoice_detail(id):
+    invoice = Invoice.query.get_or_404(id)
+    items = invoice.items.all()
+    parts = Part.query.order_by(Part.name).all()
+    return render_template('invoices/detail.html', invoice=invoice, items=items, parts=parts)
+
+
+@app.route('/invoices/<int:id>/edit', methods=['GET', 'POST'])
+def invoice_edit(id):
+    invoice = Invoice.query.get_or_404(id)
+    if request.method == 'POST':
+        org_id = request.form.get('organization_id', type=int)
+        org = db.session.get(Organization, org_id) if org_id else None
+        if not org:
+            flash('سازمان را انتخاب کنید.', 'error')
+            return redirect(url_for('invoice_edit', id=id))
+        invoice.organization_id = org.id
+        invoice.invoice_date = request.form.get('invoice_date', '')
+        invoice.cost_date = request.form.get('cost_date', '')
+        invoice.receipt_date = request.form.get('receipt_date', '')
+        invoice.received = 'received' in request.form
+        invoice.notes = request.form.get('notes', '')
+        inv_img = save_upload(request.files.get('invoice_image'))
+        if inv_img:
+            invoice.invoice_image_path = inv_img
+        rec_img = save_upload(request.files.get('receipt_image'))
+        if rec_img:
+            invoice.receipt_image_path = rec_img
+        db.session.commit()
+        flash('فاکتور به‌روزرسانی شد.', 'success')
+        return redirect(url_for('invoice_detail', id=id))
+    orgs = Organization.query.order_by(Organization.is_self.desc(), Organization.name).all()
+    return render_template('invoices/form.html', invoice=invoice, orgs=orgs)
+
+
+@app.route('/invoices/<int:id>/delete', methods=['POST'])
+def invoice_delete(id):
+    invoice = Invoice.query.get_or_404(id)
+    db.session.delete(invoice)
+    db.session.commit()
+    flash('فاکتور حذف شد.', 'success')
+    return redirect(url_for('invoices_list'))
+
+
+@app.route('/invoices/<int:id>/add-item', methods=['POST'])
+def invoice_add_item(id):
+    invoice = Invoice.query.get_or_404(id)
+    part_id = request.form.get('part_id', type=int)
+    part = db.session.get(Part, part_id) if part_id else None
+    qty = request.form.get('quantity', type=int) or 0
+    if not part:
+        flash('قطعه را انتخاب کنید.', 'error')
+    elif qty <= 0:
+        flash('تعداد باید بزرگ‌تر از صفر باشد.', 'error')
+    else:
+        unit = request.form.get('unit_price', type=float) or 0.0
+        total_str = (request.form.get('total_price') or '').strip()
+        try:
+            total = float(total_str) if total_str else qty * unit
+        except ValueError:
+            total = qty * unit
+        item = InvoiceItem(
+            invoice_id=invoice.id, part_id=part.id, quantity=qty,
+            unit_price=unit, total_price=total,
+            notes=request.form.get('notes', ''),
+        )
+        db.session.add(item)
+        db.session.commit()
+        flash('قلم به فاکتور اضافه شد.', 'success')
+    return redirect(url_for('invoice_detail', id=id))
+
+
+@app.route('/invoices/<int:id>/delete-item/<int:item_id>', methods=['POST'])
+def invoice_delete_item(id, item_id):
+    item = InvoiceItem.query.get_or_404(item_id)
+    if item.invoice_id == id:
+        db.session.delete(item)
+        db.session.commit()
+        flash('قلم حذف شد.', 'success')
+    return redirect(url_for('invoice_detail', id=id))
+
+
+@app.route('/invoices/<int:id>/toggle-received', methods=['POST'])
+def invoice_toggle_received(id):
+    invoice = Invoice.query.get_or_404(id)
+    invoice.received = not invoice.received
+    db.session.commit()
+    flash('وضعیت دریافت به‌روزرسانی شد.', 'success')
+    return redirect(url_for('invoices_list'))
+
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,122 @@
+{% extends 'base.html' %}
+{% block title %}فاکتور — {{ invoice.organization.name if invoice.organization else '' }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>🧾 فاکتور — {{ invoice.organization.name if invoice.organization else '' }}</h1>
+  <div>
+    <a href="{{ url_for('invoice_edit', id=invoice.id) }}" class="btn">ویرایش</a>
+    <form method="post" action="{{ url_for('invoice_delete', id=invoice.id) }}" style="display:inline"
+          onsubmit="return confirm('این فاکتور حذف شود؟')">
+      <button type="submit" class="btn btn-danger">حذف</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="summary-box">
+    <div class="item"><span class="num">{{ invoice.total_quantity }}</span><span class="label">تعداد اقلام</span></div>
+    <div class="item"><span class="num">{{ invoice.total_cost | money }}</span><span class="label">مبلغ کل</span></div>
+    <div class="item">
+      {% if invoice.received %}<span class="badge badge-success">دریافت شده</span>
+      {% else %}<span class="badge badge-danger">⚑ دریافت نشده</span>{% endif %}
+    </div>
+  </div>
+  <ul class="info-list" style="margin-top:1rem">
+    <li><span class="key">تاریخ فاکتور</span><span class="val">{{ invoice.invoice_date or '—' }}</span></li>
+    <li><span class="key">تاریخ هزینه</span><span class="val">{{ invoice.cost_date or '—' }}</span></li>
+    <li><span class="key">تاریخ دریافت</span><span class="val">{{ invoice.receipt_date or '—' }}</span></li>
+    {% if invoice.notes %}<li><span class="key">توضیحات</span><span class="val">{{ invoice.notes }}</span></li>{% endif %}
+  </ul>
+  <div style="display:flex;gap:1.5rem;margin-top:1rem;flex-wrap:wrap">
+    {% if invoice.invoice_image_path %}
+    <div>
+      <div class="small muted">عکس فاکتور</div>
+      <a href="{{ invoice.invoice_image_path | full_image }}" target="_blank" rel="noopener">
+        <img src="{{ invoice.invoice_image_path | thumbnail }}" style="width:120px;height:120px;object-fit:cover;border-radius:4px;border:1px solid var(--border)">
+      </a>
+    </div>
+    {% endif %}
+    {% if invoice.receipt_image_path %}
+    <div>
+      <div class="small muted">عکس رسید</div>
+      <a href="{{ invoice.receipt_image_path | full_image }}" target="_blank" rel="noopener">
+        <img src="{{ invoice.receipt_image_path | thumbnail }}" style="width:120px;height:120px;object-fit:cover;border-radius:4px;border:1px solid var(--border)">
+      </a>
+    </div>
+    {% endif %}
+  </div>
+  <form method="post" action="{{ url_for('invoice_toggle_received', id=invoice.id) }}" style="margin-top:1rem">
+    <button type="submit" class="btn btn-small btn-outline">
+      {{ 'علامت‌گذاری به‌عنوان دریافت‌نشده' if invoice.received else 'علامت‌گذاری به‌عنوان دریافت‌شده' }}
+    </button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>اقلام فاکتور</h2>
+  <form method="post" action="{{ url_for('invoice_add_item', id=invoice.id) }}" class="card" style="background:#fff8ec">
+    <h3 style="margin-top:0">افزودن قلم</h3>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="part_id">قطعه</label>
+        <select id="part_id" name="part_id" required>
+          <option value="">— انتخاب قطعه —</option>
+          {% for p in parts %}
+          <option value="{{ p.id }}">{{ p.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="quantity">تعداد</label>
+        <input type="number" id="quantity" name="quantity" min="1" value="1"
+               oninput="autoTotal('quantity','unit_price','total_price')">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="unit_price">قیمت تک</label>
+        <input type="number" id="unit_price" name="unit_price" step="any" min="0"
+               oninput="autoTotal('quantity','unit_price','total_price')">
+      </div>
+      <div class="form-group">
+        <label for="total_price">قیمت کل <span class="small muted">(خودکار — قابل ویرایش)</span></label>
+        <input type="number" id="total_price" name="total_price" step="any" min="0">
+      </div>
+    </div>
+    <div class="form-group">
+      <label for="item_notes">توضیحات</label>
+      <input type="text" id="item_notes" name="notes">
+    </div>
+    <button type="submit" class="btn">افزودن قلم</button>
+  </form>
+
+  {% if items %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>قطعه</th><th>تعداد</th><th>قیمت تک</th><th>قیمت کل</th><th>توضیحات</th><th>حذف</th></tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+        <tr>
+          <td><a href="{{ url_for('part_detail', id=item.part_id) }}">{{ item.part.name if item.part else '—' }}</a></td>
+          <td>{{ item.quantity }}</td>
+          <td>{{ item.unit_price | money }}</td>
+          <td><strong>{{ item.total_price | money }}</strong></td>
+          <td class="small">{{ item.notes or '—' }}</td>
+          <td>
+            <form method="post" action="{{ url_for('invoice_delete_item', id=invoice.id, item_id=item.id) }}"
+                  onsubmit="return confirm('این قلم حذف شود؟')">
+              <button type="submit" class="btn btn-small btn-danger">حذف</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">هنوز قلمی به این فاکتور اضافه نشده است.</p>
+  {% endif %}
+</div>
+{% endblock %}

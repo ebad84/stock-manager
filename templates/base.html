@@ -16,6 +16,10 @@
        class="{{ 'active' if request.endpoint == 'dashboard' }}">داشبورد</a>
     <a href="{{ url_for('parts_list') }}"
        class="{{ 'active' if request.endpoint and request.endpoint.startswith('part') }}">قطعات</a>
+    <a href="{{ url_for('organizations_list') }}"
+       class="{{ 'active' if request.endpoint and request.endpoint.startswith('organization') }}">سازمان‌ها</a>
+    <a href="{{ url_for('invoices_list') }}"
+       class="{{ 'active' if request.endpoint and request.endpoint.startswith('invoice') }}">فاکتورها</a>
     <a href="{{ url_for('tags_list') }}"
        class="{{ 'active' if request.endpoint and request.endpoint.startswith('tag') }}">تگ‌ها</a>
     <a href="{{ url_for('projects_list') }}"

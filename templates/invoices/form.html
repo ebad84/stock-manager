@@ -1,0 +1,79 @@
+{% extends 'base.html' %}
+{% block title %}{{ 'ویرایش فاکتور' if invoice else 'افزودن فاکتور' }} — مدیریت قطعات{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ '✏️ ویرایش فاکتور' if invoice else '🧾 افزودن فاکتور' }}</h1>
+</div>
+
+<div class="card">
+  <form method="post" enctype="multipart/form-data"
+        action="{{ url_for('invoice_edit', id=invoice.id) if invoice else url_for('invoice_new') }}">
+    <div class="form-group">
+      <label for="organization_id">سازمان *</label>
+      <select id="organization_id" name="organization_id" required>
+        <option value="">— انتخاب سازمان —</option>
+        {% for org in orgs %}
+        <option value="{{ org.id }}" {{ 'selected' if invoice and invoice.organization_id == org.id }}>{{ org.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label for="invoice_date">تاریخ فاکتور</label>
+        <input type="text" class="jdate" id="invoice_date" name="invoice_date"
+               value="{{ invoice.invoice_date if invoice else '' }}">
+      </div>
+      <div class="form-group">
+        <label for="cost_date">تاریخ هزینه</label>
+        <input type="text" class="jdate" id="cost_date" name="cost_date"
+               value="{{ invoice.cost_date if invoice else '' }}">
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label for="receipt_date">تاریخ دریافت</label>
+        <input type="text" class="jdate" id="receipt_date" name="receipt_date"
+               value="{{ invoice.receipt_date if invoice else '' }}">
+      </div>
+      <div class="form-group">
+        <label>وضعیت دریافت</label>
+        <div class="checkbox-item" style="margin-top:.3rem">
+          <input type="checkbox" id="received" name="received" {{ 'checked' if invoice and invoice.received }}>
+          <label for="received">دریافت / بازپرداخت شده</label>
+        </div>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label for="invoice_image">عکس فاکتور</label>
+        <input type="file" id="invoice_image" name="invoice_image" accept="image/*">
+        {% if invoice and invoice.invoice_image_path %}
+        <img class="thumb" src="{{ invoice.invoice_image_path | thumbnail }}" style="margin-top:.4rem">
+        {% endif %}
+      </div>
+      <div class="form-group">
+        <label for="receipt_image">عکس رسید</label>
+        <input type="file" id="receipt_image" name="receipt_image" accept="image/*">
+        {% if invoice and invoice.receipt_image_path %}
+        <img class="thumb" src="{{ invoice.receipt_image_path | thumbnail }}" style="margin-top:.4rem">
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label for="notes">توضیحات</label>
+      <textarea id="notes" name="notes" dir="auto">{{ invoice.notes if invoice else '' }}</textarea>
+    </div>
+
+    <button type="submit" class="btn">{{ 'ذخیرهٔ تغییرات' if invoice else 'ساخت فاکتور' }}</button>
+    <a href="{{ url_for('invoices_list') }}" class="btn btn-outline">انصراف</a>
+  </form>
+</div>
+
+{% if not invoice %}
+<p class="small muted">پس از ساخت فاکتور، قطعات آن را در صفحهٔ فاکتور اضافه خواهید کرد.</p>
+{% endif %}
+{% endblock %}

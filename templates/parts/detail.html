@@ -43,6 +43,34 @@
   </div>
 </div>
 
+{# ---------------- موجودی به‌تفکیک سازمان ---------------- #}
+<div class="card">
+  <h2>🏢 موجودی به‌تفکیک سازمان</h2>
+  {% if org_stock %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>سازمان</th><th>موجودی</th><th>آزاد</th></tr>
+      </thead>
+      <tbody>
+        {% for org, stock in org_stock %}
+        <tr>
+          <td>
+            {{ org.name }}
+            {% if org.is_self %}<span class="badge badge-success">شخصی</span>{% endif %}
+          </td>
+          <td>{{ stock }}</td>
+          <td>{{ part.free_for_org(org.id) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">این قطعه در هیچ سازمانی موجودی ندارد.</p>
+  {% endif %}
+</div>
+
 {# ---------------- تاریخچهٔ خریدها ---------------- #}
 <div class="card">
   <h2>🛒 تاریخچهٔ خریدها</h2>
