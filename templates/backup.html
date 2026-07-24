@@ -36,36 +36,16 @@
   {# ---------------- ورود ---------------- #}
   <div class="card">
     <h2>📥 بازیابی (Import)</h2>
-    <p class="small muted">یک فایل پشتیبان ZIP را انتخاب کنید. در حالت ادغام، خریدهای غیرتکراری به قطعات هم‌نام اضافه می‌شوند و برای پروژه/ایدهٔ هم‌نام با محتوای متفاوت، از شما پرسیده می‌شود.</p>
+    <p class="small muted">یک فایل پشتیبان ZIP را انتخاب کنید. همهٔ داده‌های فعلی با داده‌های فایل جایگزین می‌شوند (جایگزینی کامل). قبل از آن، یک بکاپ خودکار گرفته می‌شود که در بخش «تاریخچه» نمایش داده می‌شود و قابل دانلود است.</p>
     <form method="post" action="{{ url_for('backup_import') }}" enctype="multipart/form-data">
       <div class="form-group">
         <label for="backup_file">فایل پشتیبان</label>
         <input type="file" id="backup_file" name="backup_file" accept=".zip" required>
       </div>
-      <div class="form-group">
-        <label>موارد ورود</label>
-        <div class="checkbox-grid">
-          <div class="checkbox-item"><input type="checkbox" id="im_parts" name="parts" checked><label for="im_parts">قطعات</label></div>
-          <div class="checkbox-item"><input type="checkbox" id="im_projects" name="projects" checked><label for="im_projects">پروژه‌ها</label></div>
-          <div class="checkbox-item"><input type="checkbox" id="im_ideas" name="ideas" checked><label for="im_ideas">ایده‌ها</label></div>
-        </div>
-      </div>
-      <div class="form-group">
-        <label>روش بازیابی</label>
-        <div class="checkbox-grid">
-          <div class="checkbox-item">
-            <input type="radio" id="st_merge" name="strategy" value="merge" checked>
-            <label for="st_merge">ادغام (افزودن در کنار موجود)</label>
-          </div>
-          <div class="checkbox-item">
-            <input type="radio" id="st_replace" name="strategy" value="replace">
-            <label for="st_replace">جایگزینی (پاک‌کردن و ورود)</label>
-          </div>
-        </div>
-      </div>
+      <p class="small muted">همهٔ داده‌های فعلی با داده‌های فایل پشتیبان جایگزین می‌شوند. قبل از جایگزینی، خودکار یک بکاپ کامل (با تصاویر) در پوشهٔ backaips/ ذخیره می‌شود تا در صورت نیاز قابل بازگشت باشد.</p>
       <button type="submit" class="btn"
-              onclick="return confirm('بازیابی شروع شود؟ در حالت جایگزینی، داده‌های انتخاب‌شده پاک می‌شوند.')">
-        بازیابی
+              onclick="return confirm('جایگزینی کامل — همهٔ داده‌های فعلی پاک و از فایل پشتیبان بازسازی می‌شوند. یک بکاپ خودکار از وضعیت فعلی ذخیره می‌شود. ادامه می‌دهید؟')">
+        شروع بازیابی (جایگزینی کامل)
       </button>
     </form>
   </div>
