@@ -608,7 +608,6 @@ def org_create():
         return redirect(url_for('orgs_list'))
     db.session.add(Organization(
         name=name,
-        is_supplier=request.form.get('is_supplier') == 'on',
     ))
     db.session.commit()
     flash(f'سازمان «{name}» اضافه شد.', 'success')
@@ -621,7 +620,6 @@ def org_edit(id):
     name = request.form.get('name', '').strip()
     if name:
         org.name = name
-    org.is_supplier = request.form.get('is_supplier') == 'on'
     db.session.commit()
     flash('سازمان به‌روزرسانی شد.', 'success')
     return redirect(url_for('orgs_list'))
@@ -1148,7 +1146,6 @@ def _build_export_data():
     for org in Organization.query.all():
         data['organizations'].append({
             'name': org.name, 'is_self': org.is_self,
-            'is_supplier': org.is_supplier,
         })
     for tag in Tag.query.all():
         data['tags'].append({'name': tag.name, 'color': tag.color})
@@ -1336,8 +1333,7 @@ def backup_import():
         org_map = {}
         for o in data.get('organizations', []):
             org = Organization(name=o['name'],
-                               is_self=o.get('is_self', False),
-                               is_supplier=o.get('is_supplier', False))
+                               is_self=o.get('is_self', False))
             db.session.add(org)
             db.session.flush()
             org_map[o['name']] = org.id
