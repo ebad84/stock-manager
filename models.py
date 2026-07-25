@@ -4,6 +4,9 @@
 تغییر کلیدی: هر قطعه (Part) اکنون یک «تاریخچهٔ خرید» دارد (مدل Purchase).
 تعداد کل، قیمت و اطلاعات فروشنده دیگر ستون‌های Part نیستند، بلکه از روی
 خریدهای ثبت‌شده محاسبه می‌شوند.
+
+فاز ۲: سازمان‌ها (Organization)، فاکتورها (Invoice/InvoiceItem)،
+       پشتیبان‌گیری (BackupLog).
 """
 from datetime import datetime
 
@@ -78,6 +81,17 @@ class Part(db.Model):
         """تعداد آزاد = کل - در استفاده."""
         return self.quantity_total - self.quantity_in_use
 
+    def free_for_org(self, org_id):
+        """موجودی آزاد این قطعه در یک سازمان خاص."""
+        purchased = db.session.query(func.sum(Purchase.quantity)) \
+            .filter(Purchase.part_id == self.id,
+                    Purchase.organization_id == org_id).scalar() or 0
+        used = db.session.query(
+            func.sum(ProjectPart.quantity_used - ProjectPart.quantity_returned)
+        ).filter(ProjectPart.part_id == self.id,
+                 ProjectPart.organization_id == org_id).scalar() or 0
+        return purchased - used
+
 
 class Purchase(db.Model):
     """یک رکورد خرید برای یک قطعه (تاریخچهٔ خرید).
@@ -89,6 +103,8 @@ class Purchase(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     part_id = db.Column(db.Integer, db.ForeignKey('part.id'), nullable=False)
+    organization_id = db.Column(db.Integer, db.ForeignKey('organization.id'),
+                                nullable=True)
     purchase_date = db.Column(db.String(20), default='')   # از date picker (ISO)
     quantity = db.Column(db.Integer, nullable=False, default=0)
     unit_price = db.Column(db.Float, default=0.0)          # قیمت تک
@@ -97,6 +113,8 @@ class Purchase(db.Model):
     link = db.Column(db.String(500), default='')           # لینک/آدرس خرید
     notes = db.Column(db.Text, default='')
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    organization = db.relationship('Organization', backref='purchases')
 
     def __repr__(self):
         return f'<Purchase part={self.part_id} qty={self.quantity}>'
@@ -112,6 +130,67 @@ class Tag(db.Model):
 
     def __repr__(self):
         return f'<Tag {self.name}>'
+
+
+class Organization(db.Model):
+    """سازمان برای تفکیک موجودی (شخصی / شرکتی / تأمین‌کننده)."""
+    __tablename__ = 'organization'
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100), unique=True, nullable=False)
+    is_self = db.Column(db.Boolean, default=False)
+    is_supplier = db.Column(db.Boolean, default=False)
+
+    invoices = db.relationship('Invoice', backref='organization', lazy='dynamic')
+
+    def __repr__(self):
+        return f'<Organization {self.name}>'
+
+
+class Invoice(db.Model):
+    """فاکتور خرید از یک سازمان/تأمین‌کننده."""
+    __tablename__ = 'invoice'
+
+    id = db.Column(db.Integer, primary_key=True)
+    organization_id = db.Column(db.Integer, db.ForeignKey('organization.id'),
+                                nullable=False)
+    invoice_date = db.Column(db.String(20), default='')
+    cost_date = db.Column(db.String(20), default='')
+    receipt_date = db.Column(db.String(20), default='')
+    received = db.Column(db.Boolean, default=False)
+    notes = db.Column(db.Text, default='')
+    invoice_image_path = db.Column(db.String(500), nullable=True)
+    receipt_image_path = db.Column(db.String(500), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    items = db.relationship('InvoiceItem', backref='invoice', lazy='dynamic',
+                            cascade='all, delete-orphan')
+
+    @property
+    def total_amount(self):
+        return db.session.query(func.sum(InvoiceItem.total_price)) \
+            .filter(InvoiceItem.invoice_id == self.id).scalar() or 0.0
+
+    def __repr__(self):
+        return f'<Invoice {self.id}>'
+
+
+class InvoiceItem(db.Model):
+    """یک آیتم در فاکتور."""
+    __tablename__ = 'invoice_item'
+
+    id = db.Column(db.Integer, primary_key=True)
+    invoice_id = db.Column(db.Integer, db.ForeignKey('invoice.id'), nullable=False)
+    part_id = db.Column(db.Integer, db.ForeignKey('part.id'), nullable=True)
+    quantity = db.Column(db.Integer, default=1)
+    unit_price = db.Column(db.Float, default=0.0)
+    total_price = db.Column(db.Float, default=0.0)
+    notes = db.Column(db.Text, default='')
+
+    part = db.relationship('Part', backref='invoice_items')
+
+    def __repr__(self):
+        return f'<InvoiceItem {self.id}>'
 
 
 class Project(db.Model):
@@ -151,12 +230,15 @@ class ProjectPart(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     project_id = db.Column(db.Integer, db.ForeignKey('project.id'), nullable=False)
     part_id = db.Column(db.Integer, db.ForeignKey('part.id'), nullable=False)
+    organization_id = db.Column(db.Integer, db.ForeignKey('organization.id'),
+                                nullable=True)
     quantity_used = db.Column(db.Integer, nullable=False, default=1)
     quantity_returned = db.Column(db.Integer, nullable=False, default=0)
     date_assigned = db.Column(db.String(20), default='')
     notes = db.Column(db.Text, default='')
 
     part = db.relationship('Part', backref=db.backref('project_parts', lazy='dynamic'))
+    organization = db.relationship('Organization', backref='project_parts')
 
     @property
     def quantity_active(self):
@@ -188,6 +270,8 @@ class Idea(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     title = db.Column(db.String(200), nullable=False)
     description = db.Column(db.Text, default='')
+    links = db.Column(db.Text, default='')
+    status = db.Column(db.String(20), default='pending')  # pending/active/done/cancelled
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     converted_to_project_id = db.Column(
         db.Integer, db.ForeignKey('project.id'), nullable=True,
@@ -225,3 +309,17 @@ class IdeaPart(db.Model):
 
     def __repr__(self):
         return f'<IdeaPart idea={self.idea_id}>'
+
+
+class BackupLog(db.Model):
+    """لاگ عملیات پشتیبان‌گیری/بازیابی."""
+    __tablename__ = 'backup_log'
+
+    id = db.Column(db.Integer, primary_key=True)
+    action = db.Column(db.String(20), nullable=False)  # export / import
+    filename = db.Column(db.String(300), default='')
+    detail = db.Column(db.Text, default='')
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f'<BackupLog {self.action} {self.filename}>'

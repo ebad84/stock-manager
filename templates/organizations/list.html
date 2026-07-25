@@ -6,55 +6,58 @@
 </div>
 
 <div class="card">
-  <h2>افزودن سازمان جدید</h2>
-  <form method="post" action="{{ url_for('organization_add') }}" class="inline-form" style="flex-wrap:wrap">
-    <input type="text" name="name" placeholder="نام سازمان (مثلاً دانشگاه قم)" required style="flex:1;min-width:220px">
-    <button type="submit" class="btn">افزودن سازمان</button>
+  <h3>➕ افزودن سازمان</h3>
+  <form method="POST" action="{{ url_for('org_create') }}"
+        style="display:flex;gap:.7rem;align-items:flex-end;flex-wrap:wrap">
+    <div class="form-group" style="margin:0;flex:1;min-width:200px">
+      <label>نام سازمان:</label>
+      <input type="text" name="name" required placeholder="مثلاً: شرکت الف">
+    </div>
+    <div class="form-group" style="margin:0">
+      <label><input type="checkbox" name="is_supplier"> تأمین‌کننده</label>
+    </div>
+    <button type="submit" class="btn btn-success">افزودن</button>
   </form>
-  <p class="small muted" style="margin-top:.5rem">سازمان «قطعات شخصی من» به‌صورت پیش‌فرض وجود دارد و قطعات خریداری‌شدهٔ شما در آن قرار می‌گیرند.</p>
 </div>
 
-<div class="card">
-  <h2>سازمان‌های موجود</h2>
-  {% if org_data %}
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr><th>نام</th><th>نوع</th><th>تعداد فاکتور</th><th>تعداد قطعات</th><th>عملیات</th></tr>
-      </thead>
-      <tbody>
-        {% for org, inv_count, part_count in org_data %}
-        <tr>
-          <td>
-            {% if org.is_self %}
-            <strong>{{ org.name }}</strong>
-            {% else %}
-            <form method="post" action="{{ url_for('organization_edit', id=org.id) }}" class="inline-form">
-              <input type="text" name="name" value="{{ org.name }}" required style="min-width:160px">
-              <button type="submit" class="btn btn-small">ذخیره</button>
-            </form>
-            {% endif %}
-          </td>
-          <td>{% if org.is_self %}<span class="badge badge-success">شخصی</span>{% else %}<span class="badge badge-muted">سازمان</span>{% endif %}</td>
-          <td><a href="{{ url_for('invoices_list', org_id=org.id) }}">{{ inv_count }}</a></td>
-          <td><a href="{{ url_for('parts_list', org_id=org.id) }}">{{ part_count }}</a></td>
-          <td>
-            {% if org.is_self %}
-            <span class="small muted">قابل حذف نیست</span>
-            {% else %}
-            <form method="post" action="{{ url_for('organization_delete', id=org.id) }}"
-                  onsubmit="return confirm('این سازمان حذف شود؟')">
-              <button type="submit" class="btn btn-small btn-danger">حذف</button>
-            </form>
-            {% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% else %}
-  <p class="empty">سازمانی وجود ندارد.</p>
-  {% endif %}
+{% if org_data %}
+<div class="table-wrap">
+  <table>
+    <tr><th>نام</th><th>نوع</th><th>خریدها</th><th>تعداد کل</th><th>ارزش</th><th>فاکتورها</th><th></th></tr>
+    {% for org, pcount, tqty, tval, icount in org_data %}
+    <tr>
+      <td><strong>{{ org.name }}</strong></td>
+      <td>
+        {% if org.is_self %}<span class="badge badge-active">شخصی</span>
+        {% elif org.is_supplier %}<span class="badge badge-pending">تأمین‌کننده</span>
+        {% else %}<span class="badge badge-paused">سازمان</span>{% endif %}
+      </td>
+      <td>{{ pcount|persian }}</td>
+      <td>{{ tqty|persian }}</td>
+      <td>{{ tval|money }}</td>
+      <td>{{ icount|persian }}</td>
+      <td style="white-space:nowrap">
+        {% if not org.is_self %}
+        <form method="POST" action="{{ url_for('org_edit', id=org.id) }}"
+              style="display:inline-flex;gap:4px;align-items:center">
+          <input type="text" name="name" value="{{ org.name }}" style="width:120px">
+          <label style="font-size:.8rem">
+            <input type="checkbox" name="is_supplier" {% if org.is_supplier %}checked{% endif %}> تأمین‌کننده
+          </label>
+          <button type="submit" class="btn btn-small btn-outline">✏️</button>
+        </form>
+        <form method="POST" action="{{ url_for('org_delete', id=org.id) }}"
+              style="display:inline"
+              onsubmit="return confirm('حذف سازمان «{{ org.name }}»؟')">
+          <button type="submit" class="btn btn-small btn-danger">🗑️</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
 </div>
+{% else %}
+<div class="card"><p style="color:var(--text-muted)">سازمانی ثبت نشده.</p></div>
+{% endif %}
 {% endblock %}

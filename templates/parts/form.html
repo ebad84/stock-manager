@@ -64,38 +64,48 @@
           <input type="text" class="jdate" placeholder="۱۴۰۵/۰۴/۳۱" id="purchase_date" name="purchase_date">
         </div>
         <div class="form-group">
-          <label for="quantity">تعداد</label>
-          <input type="number" id="quantity" name="quantity" min="0"
-                 oninput="autoTotal('quantity', 'unit_price', 'total_price')">
+          <label for="organization_id">سازمان</label>
+          <select id="organization_id" name="organization_id">
+            {% for o in orgs %}
+            <option value="{{ o.id }}" {{ 'selected' if o.is_self }}>{{ o.name }}</option>
+            {% endfor %}
+          </select>
         </div>
       </div>
 
       <div class="form-row">
+        <div class="form-group">
+          <label for="quantity">تعداد</label>
+          <input type="number" id="quantity" name="quantity" min="0"
+                 oninput="autoTotal('quantity', 'unit_price', 'total_price')">
+        </div>
         <div class="form-group">
           <label for="unit_price">قیمت تک</label>
           <input type="number" id="unit_price" name="unit_price" step="any" min="0"
                  oninput="autoTotal('quantity', 'unit_price', 'total_price')">
         </div>
+      </div>
+
+      <div class="form-row">
         <div class="form-group">
           <label for="total_price">قیمت کل <span class="small muted">(خودکار — قابل ویرایش/تخفیف)</span></label>
           <input type="number" id="total_price" name="total_price" step="any" min="0">
+        </div>
+        <div class="form-group">
+          <label for="vendor">فروشنده / منبع خرید</label>
+          <input type="text" id="vendor" name="vendor" placeholder="دیجی‌کالا، علی‌اکسپرس، حضوری…">
         </div>
       </div>
 
       <div class="form-row">
         <div class="form-group">
-          <label for="vendor">فروشنده / منبع خرید</label>
-          <input type="text" id="vendor" name="vendor" placeholder="دیجی‌کالا، علی‌اکسپرس، حضوری…">
-        </div>
-        <div class="form-group">
           <label for="link">لینک / آدرس خرید</label>
           <input type="url" id="link" name="link" placeholder="https://…">
         </div>
-      </div>
-
-      <div class="form-group">
-        <label for="notes">توضیحات خرید</label>
-        <textarea id="notes" name="notes"></textarea>
+        <div class="form-group">
+          <label for="notes">توضیحات خرید</label>
+          <input type="text" id="notes" name="notes">
+        </div>
       </div>
     </fieldset>
     {% endif %}

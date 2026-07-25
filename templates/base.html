@@ -16,12 +16,18 @@
        class="{{ 'active' if request.endpoint == 'dashboard' }}">داشبورد</a>
     <a href="{{ url_for('parts_list') }}"
        class="{{ 'active' if request.endpoint and request.endpoint.startswith('part') }}">قطعات</a>
+    <a href="{{ url_for('orgs_list') }}"
+       class="{{ 'active' if request.endpoint and request.endpoint.startswith('org') }}">سازمان‌ها</a>
+    <a href="{{ url_for('invoices_list') }}"
+       class="{{ 'active' if request.endpoint and request.endpoint.startswith('invoice') }}">فاکتورها</a>
     <a href="{{ url_for('tags_list') }}"
        class="{{ 'active' if request.endpoint and request.endpoint.startswith('tag') }}">تگ‌ها</a>
     <a href="{{ url_for('projects_list') }}"
        class="{{ 'active' if request.endpoint and request.endpoint.startswith('project') }}">پروژه‌ها</a>
     <a href="{{ url_for('ideas_list') }}"
        class="{{ 'active' if request.endpoint and request.endpoint.startswith('idea') }}">ایده‌ها</a>
+    <a href="{{ url_for('backup_page') }}"
+       class="{{ 'active' if request.endpoint and request.endpoint.startswith('backup') }}">پشتیبان</a>
   </nav>
 
   <div class="container">
@@ -40,7 +46,6 @@
 
   <script>
     // محاسبهٔ خودکار قیمت کل = تعداد × قیمت تک.
-    // فیلد قیمت کل قابل ویرایش باقی می‌ماند (مثلاً برای اعمال تخفیف).
     function autoTotal(qtyId, unitId, totalId) {
       var q = parseFloat(document.getElementById(qtyId).value) || 0;
       var u = parseFloat(document.getElementById(unitId).value) || 0;
@@ -59,8 +64,18 @@
         reader.readAsDataURL(input.files[0]);
       }
     }
+    // محو فلش‌پیام‌ها بعد از ۵ ثانیه
+    setTimeout(function() {
+      document.querySelectorAll('.flash-success, .flash-error').forEach(function(el) {
+        el.style.transition = 'opacity .5s';
+        el.style.opacity = '0';
+        setTimeout(function() { el.style.display = 'none'; }, 500);
+      });
+    }, 5000);
   </script>
   <script src="{{ url_for('static', filename='js/jalaali.js') }}"></script>
   <script src="{{ url_for('static', filename='js/jalali-picker.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/marked.min.js') }}"></script>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -1,79 +1,135 @@
 {% extends 'base.html' %}
-{% block title %}{{ 'ویرایش فاکتور' if invoice else 'افزودن فاکتور' }} — مدیریت قطعات{% endblock %}
+{% block title %}{{ 'ویرایش فاکتور' if invoice else 'فاکتور جدید' }} — مدیریت قطعات{% endblock %}
 {% block content %}
 <div class="page-head">
-  <h1>{{ '✏️ ویرایش فاکتور' if invoice else '🧾 افزودن فاکتور' }}</h1>
+  <h1>{{ '✏️ ویرایش فاکتور' if invoice else '🧾 فاکتور جدید' }}</h1>
 </div>
 
-<div class="card">
-  <form method="post" enctype="multipart/form-data"
-        action="{{ url_for('invoice_edit', id=invoice.id) if invoice else url_for('invoice_new') }}">
-    <div class="form-group">
-      <label for="organization_id">سازمان *</label>
-      <select id="organization_id" name="organization_id" required>
-        <option value="">— انتخاب سازمان —</option>
-        {% for org in orgs %}
-        <option value="{{ org.id }}" {{ 'selected' if invoice and invoice.organization_id == org.id }}>{{ org.name }}</option>
-        {% endfor %}
-      </select>
-    </div>
-
+<form method="POST" enctype="multipart/form-data"
+      action="{{ url_for('invoice_edit', id=invoice.id) if invoice else url_for('invoice_new') }}">
+  <div class="card">
     <div class="form-row">
       <div class="form-group">
-        <label for="invoice_date">تاریخ فاکتور</label>
-        <input type="text" class="jdate" id="invoice_date" name="invoice_date"
-               value="{{ invoice.invoice_date if invoice else '' }}">
+        <label>سازمان: <span style="color:var(--danger)">*</span></label>
+        <select name="organization_id" required>
+          <option value="">— انتخاب کنید —</option>
+          {% for o in orgs %}
+          <option value="{{ o.id }}"
+            {% if invoice and invoice.organization_id == o.id %}selected{% endif %}>{{ o.name }}</option>
+          {% endfor %}
+        </select>
       </div>
       <div class="form-group">
-        <label for="cost_date">تاریخ هزینه</label>
-        <input type="text" class="jdate" id="cost_date" name="cost_date"
+        <label>تاریخ فاکتور:</label>
+        <input type="text" name="invoice_date" class="jdate"
+               value="{{ invoice.invoice_date if invoice else today_jalali }}">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>تاریخ هزینه:</label>
+        <input type="text" name="cost_date" class="jdate"
                value="{{ invoice.cost_date if invoice else '' }}">
       </div>
-    </div>
-
-    <div class="form-row">
       <div class="form-group">
-        <label for="receipt_date">تاریخ دریافت</label>
-        <input type="text" class="jdate" id="receipt_date" name="receipt_date"
+        <label>تاریخ دریافت:</label>
+        <input type="text" name="receipt_date" class="jdate"
                value="{{ invoice.receipt_date if invoice else '' }}">
       </div>
-      <div class="form-group">
-        <label>وضعیت دریافت</label>
-        <div class="checkbox-item" style="margin-top:.3rem">
-          <input type="checkbox" id="received" name="received" {{ 'checked' if invoice and invoice.received }}>
-          <label for="received">دریافت / بازپرداخت شده</label>
-        </div>
-      </div>
     </div>
-
+    <div class="form-group">
+      <label><input type="checkbox" name="received"
+        {% if invoice and invoice.received %}checked{% endif %}> دریافت‌شده</label>
+    </div>
+    <div class="form-group">
+      <label>یادداشت:</label>
+      <textarea name="notes" rows="2" dir="auto">{{ invoice.notes if invoice else '' }}</textarea>
+    </div>
     <div class="form-row">
       <div class="form-group">
-        <label for="invoice_image">عکس فاکتور</label>
-        <input type="file" id="invoice_image" name="invoice_image" accept="image/*">
-        {% if invoice and invoice.invoice_image_path %}
-        <img class="thumb" src="{{ invoice.invoice_image_path | thumbnail }}" style="margin-top:.4rem">
-        {% endif %}
+        <label>تصویر فاکتور:</label>
+        <input type="file" name="invoice_image" accept="image/*">
       </div>
       <div class="form-group">
-        <label for="receipt_image">عکس رسید</label>
-        <input type="file" id="receipt_image" name="receipt_image" accept="image/*">
-        {% if invoice and invoice.receipt_image_path %}
-        <img class="thumb" src="{{ invoice.receipt_image_path | thumbnail }}" style="margin-top:.4rem">
-        {% endif %}
+        <label>تصویر رسید:</label>
+        <input type="file" name="receipt_image" accept="image/*">
       </div>
     </div>
+  </div>
 
-    <div class="form-group">
-      <label for="notes">توضیحات</label>
-      <textarea id="notes" name="notes" dir="auto">{{ invoice.notes if invoice else '' }}</textarea>
-    </div>
+  <div class="card">
+    <h3>📋 آیتم‌ها</h3>
+    <div id="items-container"></div>
+    <button type="button" class="btn btn-outline btn-small" onclick="addItem()"
+            style="margin-top:.5rem">+ افزودن آیتم</button>
+  </div>
 
-    <button type="submit" class="btn">{{ 'ذخیرهٔ تغییرات' if invoice else 'ساخت فاکتور' }}</button>
-    <a href="{{ url_for('invoices_list') }}" class="btn btn-outline">انصراف</a>
-  </form>
-</div>
+  <button type="submit" class="btn btn-success">{{ 'ذخیره تغییرات' if invoice else 'ایجاد فاکتور' }}</button>
+  <a href="{{ url_for('invoice_detail', id=invoice.id) if invoice else url_for('invoices_list') }}"
+     class="btn btn-outline">انصراف</a>
+</form>
+{% endblock %}
 
-{% if not invoice %}
-<p class="small muted">پس از ساخت فاکتور، قطعات آن را در صفحهٔ فاکتور اضافه خواهید کرد.</p>
-{% endif %}
+{% block scripts %}
+<script>
+  var itemIndex = 0;
+  var partsData = [
+    {% for p in parts %}
+    { id: {{ p.id }}, name: "{{ p.name }}" },
+    {% endfor %}
+  ];
+
+  function addItem(data) {
+    data = data || {};
+    var c = document.getElementById('items-container');
+    var div = document.createElement('div');
+    div.className = 'form-row';
+    div.style.cssText = 'align-items:flex-end;margin-bottom:.5rem;padding:.5rem;' +
+                         'background:#f5f0e8;border-radius:4px';
+    div.id = 'item-row-' + itemIndex;
+    var opts = '<option value="">— انتخاب —</option>';
+    partsData.forEach(function(p) {
+      var sel = (data.part_id && data.part_id == p.id) ? ' selected' : '';
+      opts += '<option value="' + p.id + '"' + sel + '>' + p.name + '</option>';
+    });
+    div.innerHTML =
+      '<div class="form-group" style="margin:0;flex:2">' +
+        '<label>قطعه:</label><select name="part_id_' + itemIndex + '">' + opts + '</select></div>' +
+      '<div class="form-group" style="margin:0;flex:1">' +
+        '<label>تعداد:</label><input type="number" name="quantity_' + itemIndex +
+        '" id="iq_' + itemIndex + '" min="1" value="' + (data.quantity || 1) +
+        '" oninput="autoTotal(\'iq_' + itemIndex + '\',\'iu_' + itemIndex +
+        '\',\'it_' + itemIndex + '\')"></div>' +
+      '<div class="form-group" style="margin:0;flex:1">' +
+        '<label>قیمت واحد:</label><input type="number" name="unit_price_' + itemIndex +
+        '" id="iu_' + itemIndex + '" step="any" value="' + (data.unit_price || '') +
+        '" oninput="autoTotal(\'iq_' + itemIndex + '\',\'iu_' + itemIndex +
+        '\',\'it_' + itemIndex + '\')"></div>' +
+      '<div class="form-group" style="margin:0;flex:1">' +
+        '<label>قیمت کل:</label><input type="number" name="total_price_' + itemIndex +
+        '" id="it_' + itemIndex + '" step="any" value="' + (data.total_price || '') + '"></div>' +
+      '<div class="form-group" style="margin:0;flex:1">' +
+        '<label>یادداشت:</label><input type="text" name="notes_' + itemIndex +
+        '" value="' + (data.notes || '') + '"></div>' +
+      '<button type="button" class="btn btn-danger btn-small" onclick="removeItem(' +
+        itemIndex + ')">✕</button>';
+    c.appendChild(div);
+    itemIndex++;
+  }
+
+  function removeItem(idx) {
+    var el = document.getElementById('item-row-' + idx);
+    if (el) el.remove();
+  }
+
+  {% if invoice %}
+    {% for item in invoice.items %}
+    addItem({ part_id: {{ item.part_id or 0 }}, quantity: {{ item.quantity }},
+              unit_price: {{ item.unit_price }}, total_price: {{ item.total_price }},
+              notes: "{{ item.notes or '' }}" });
+    {% endfor %}
+  {% else %}
+    addItem();
+  {% endif %}
+</script>
 {% endblock %}

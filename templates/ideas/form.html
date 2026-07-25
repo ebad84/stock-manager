@@ -19,6 +19,22 @@
       <textarea id="description" name="description" dir="auto">{{ idea.description if idea else '' }}</textarea>
     </div>
 
+    <div class="form-group">
+      <label for="links">لینک‌ها</label>
+      <textarea id="links" name="links" dir="auto" rows="3"
+                placeholder="لینک‌های مرتبط، هر کدام در یک خط">{{ idea.links if idea else '' }}</textarea>
+    </div>
+
+    <div class="form-group">
+      <label for="status">وضعیت</label>
+      <select id="status" name="status">
+        <option value="pending" {{ 'selected' if idea and idea.status == 'pending' }}>در انتظار</option>
+        <option value="active" {{ 'selected' if idea and idea.status == 'active' }}>فعال</option>
+        <option value="done" {{ 'selected' if idea and idea.status == 'done' }}>انجام‌شده</option>
+        <option value="cancelled" {{ 'selected' if idea and idea.status == 'cancelled' }}>لغو‌شده</option>
+      </select>
+    </div>
+
     <button type="submit" class="btn">{{ 'ذخیرهٔ تغییرات' if idea else 'ثبت ایده' }}</button>
     <a href="{{ url_for('ideas_list') }}" class="btn btn-outline">انصراف</a>
   </form>

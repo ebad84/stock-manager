@@ -4,6 +4,11 @@
 <div class="page-head">
   <h1>💡 {{ idea.title }}</h1>
   <div>
+    {% if idea.status == 'pending' %}<span class="badge badge-warning">در انتظار</span>
+    {% elif idea.status == 'active' %}<span class="badge badge-success">فعال</span>
+    {% elif idea.status == 'done' %}<span class="badge badge-muted">انجام‌شده</span>
+    {% elif idea.status == 'cancelled' %}<span class="badge badge-danger">لغو‌شده</span>
+    {% endif %}
     {% if idea.converted_to_project_id %}
     <a href="{{ url_for('project_detail', id=idea.converted_to_project_id) }}" class="btn btn-success">مشاهدهٔ پروژهٔ ساخته‌شده</a>
     {% else %}
@@ -22,6 +27,14 @@
 
 <div class="card">
   {% if idea.description %}<p>{{ idea.description }}</p>{% endif %}
+  {% if idea.links %}
+  <div style="margin-top:.5rem" dir="auto">
+    <strong>لینک‌ها:</strong><br>
+    {% for line in idea.links.split('\n') %}
+      {% if line.strip() %}<div>{{ line }}</div>{% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
   <div class="summary-box" style="margin-top:1rem">
     <div class="item">
       <span class="num">{{ have | length }}</span>

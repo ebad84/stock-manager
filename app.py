@@ -9,27 +9,34 @@
 - تاریخ‌ها با date picker انتخاب می‌شوند.
 - پروژه: برگشت قطعه به انبار بدون حذف تاریخچه، اتمام پروژه با برگشت گروهی،
   و تصاویر داکیومنت.
+- فاز ۲: سازمان‌ها، فاکتورها، پشتیبان‌گیری ZIP.
 """
 import io
+import json
 import os
+import shutil
 import uuid
+import zipfile
 from datetime import datetime
 from urllib.parse import urljoin
 
 import requests
 from bs4 import BeautifulSoup
-from flask import (Flask, flash, redirect, render_template, request, url_for)
+from flask import (Flask, flash, redirect, render_template, request,
+                   send_file, url_for)
 from PIL import Image
 from sqlalchemy import func
 
-from models import (Idea, IdeaPart, Part, Project, ProjectImage, ProjectPart,
-                    Purchase, Tag, db)
+from models import (BackupLog, Idea, IdeaPart, Invoice, InvoiceItem,
+                    Organization, Part, Project, ProjectImage, ProjectPart,
+                    Purchase, Tag, db, part_tag)
 
 # ---------------------------------------------------------------------------
 # پیکربندی
 # ---------------------------------------------------------------------------
 BASEDIR = os.path.abspath(os.path.dirname(__file__))
 UPLOAD_FOLDER = os.path.join(BASEDIR, 'static', 'uploads')
+BACKUP_FOLDER = os.path.join(BASEDIR, 'backups')
 ALLOWED_EXTENSIONS = {'jpg', 'jpeg', 'png', 'webp', 'gif'}
 IMAGE_EXTS = ('.jpg', '.jpeg', '.png', '.webp', '.gif')
 
@@ -43,6 +50,7 @@ app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16MB
 
 db.init_app(app)
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+os.makedirs(BACKUP_FOLDER, exist_ok=True)
 
 
 # --- تبدیل تاریخ میلادی به جلالی (پورت الگوریتم jalaali-js) ---
@@ -137,6 +145,13 @@ def jalali_today_str():
     return _to_fa_digits(f'{jy}/{jm:02d}/{jd:02d}')
 
 
+def jalali_now_str():
+    """تاریخ و زمان جلالی الان."""
+    now = datetime.utcnow()
+    jy, jm, jd = gregorian_to_jalali(now.year, now.month, now.day)
+    return _to_fa_digits(f'{jy}/{jm:02d}/{jd:02d} {now.hour:02d}:{now.minute:02d}:{now.second:02d}')
+
+
 # ---------------------------------------------------------------------------
 # فیلترهای template
 # ---------------------------------------------------------------------------
@@ -157,9 +172,44 @@ def thumbnail_filter(image_path):
 @app.template_filter('money')
 def money_filter(value):
     try:
-        return f'{float(value):,.0f}'
+        return _to_fa_digits(f'{float(value):,.0f}')
     except (TypeError, ValueError):
         return '۰'
+
+
+@app.template_filter('jalali_date')
+def jalali_date_filter(dt):
+    """datetime → '۱۴۰۵/۰۴/۳۱'"""
+    if not dt:
+        return ''
+    if isinstance(dt, str):
+        return _to_fa_digits(dt)
+    jy, jm, jd = gregorian_to_jalali(dt.year, dt.month, dt.day)
+    return _to_fa_digits(f'{jy}/{jm:02d}/{jd:02d}')
+
+
+@app.template_filter('jalali_dt')
+def jalali_dt_filter(dt):
+    """datetime → '۱۴۰۵/۰۴/۳۱ ۲۲:۴۶'"""
+    if not dt:
+        return ''
+    if isinstance(dt, str):
+        return _to_fa_digits(dt)
+    jy, jm, jd = gregorian_to_jalali(dt.year, dt.month, dt.day)
+    return _to_fa_digits(f'{jy}/{jm:02d}/{jd:02d} {dt.hour:02d}:{dt.minute:02d}')
+
+
+@app.template_filter('persian')
+def persian_filter(val):
+    return _to_fa_digits(val)
+
+
+# ---------------------------------------------------------------------------
+# Context processor
+# ---------------------------------------------------------------------------
+@app.context_processor
+def inject_globals():
+    return {'today_jalali': jalali_today_str(), 'to_fa': _to_fa_digits}
 
 
 # ---------------------------------------------------------------------------
@@ -244,11 +294,7 @@ def extract_image_from_url(url):
 
 
 def purchase_from_form(part_id, form):
-    """ساخت یک Purchase از فرم؛ اگر تعداد > 0 نباشد None برمی‌گرداند.
-
-    قیمت کل: اگر فیلد خالی باشد، خودکار تعداد × قیمت تک محاسبه می‌شود؛
-    وگرنه مقدار واردشده (مثلاً با تخفیف) نگه داشته می‌شود.
-    """
+    """ساخت یک Purchase از فرم؛ اگر تعداد > 0 نباشد None برمی‌گرداند."""
     qty = form.get('quantity', type=int) or 0
     if qty <= 0:
         return None
@@ -260,6 +306,7 @@ def purchase_from_form(part_id, form):
         total = qty * unit
     return Purchase(
         part_id=part_id,
+        organization_id=form.get('organization_id', type=int),
         purchase_date=form.get('purchase_date', ''),
         quantity=qty,
         unit_price=unit,
@@ -268,6 +315,23 @@ def purchase_from_form(part_id, form):
         link=form.get('link', ''),
         notes=form.get('notes', ''),
     )
+
+
+def calc_org_stock(part):
+    """لیست (Organization, purchased, used, free) برای یک قطعه."""
+    result = []
+    for org in Organization.query.all():
+        purchased = db.session.query(func.sum(Purchase.quantity)) \
+            .filter(Purchase.part_id == part.id,
+                    Purchase.organization_id == org.id).scalar() or 0
+        used = db.session.query(
+            func.sum(ProjectPart.quantity_used - ProjectPart.quantity_returned)
+        ).filter(ProjectPart.part_id == part.id,
+                 ProjectPart.organization_id == org.id).scalar() or 0
+        free = purchased - used
+        if purchased > 0 or used > 0:
+            result.append((org, purchased, used, free))
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -287,6 +351,9 @@ def seed_db():
         for name, color in defaults:
             db.session.add(Tag(name=name, color=color))
         db.session.commit()
+    if not Organization.query.filter_by(is_self=True).first():
+        db.session.add(Organization(name='قطعات شخصی من', is_self=True))
+        db.session.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -305,9 +372,12 @@ def dashboard():
     latest_parts = Part.query.order_by(Part.created_at.desc()).limit(5).all()
     active_projects = Project.query.filter_by(status='active') \
         .order_by(Project.created_at.desc()).all()
+    latest_purchases = Purchase.query.order_by(Purchase.created_at.desc()) \
+        .limit(5).all()
     return render_template('dashboard.html', stats=stats,
                            latest_parts=latest_parts,
-                           active_projects=active_projects)
+                           active_projects=active_projects,
+                           latest_purchases=latest_purchases)
 
 
 # ---------------------------------------------------------------------------
@@ -317,6 +387,7 @@ def dashboard():
 def parts_list():
     q = request.args.get('q', '').strip()
     tag_id = request.args.get('tag_id', type=int)
+    org_id = request.args.get('organization_id', type=int)
     query = Part.query
     if q:
         like = f'%{q}%'
@@ -325,9 +396,14 @@ def parts_list():
     if tag_id:
         query = query.filter(Part.tags.any(Tag.id == tag_id))
     parts = query.order_by(Part.created_at.desc()).all()
+    if org_id:
+        parts = [p for p in parts
+                 if p.free_for_org(org_id) > 0
+                 or any(pu.organization_id == org_id for pu in p.purchases)]
     tags = Tag.query.order_by(Tag.name).all()
+    orgs = Organization.query.order_by(Organization.name).all()
     return render_template('parts/list.html', parts=parts, tags=tags,
-                           q=q, tag_id=tag_id)
+                           orgs=orgs, q=q, tag_id=tag_id, org_id=org_id)
 
 
 @app.route('/parts/new', methods=['GET', 'POST'])
@@ -355,7 +431,8 @@ def part_new():
         flash('قطعه اضافه شد.', 'success')
         return redirect(url_for('part_detail', id=part.id))
     tags = Tag.query.order_by(Tag.name).all()
-    return render_template('parts/form.html', part=None, tags=tags)
+    orgs = Organization.query.order_by(Organization.name).all()
+    return render_template('parts/form.html', part=None, tags=tags, orgs=orgs)
 
 
 @app.route('/parts/<int:id>')
@@ -363,8 +440,11 @@ def part_detail(id):
     part = Part.query.get_or_404(id)
     purchases = part.purchases.order_by(Purchase.id.desc()).all()
     usages = ProjectPart.query.filter_by(part_id=id).all()
+    org_stock = calc_org_stock(part)
+    orgs = Organization.query.order_by(Organization.name).all()
     return render_template('parts/detail.html', part=part,
-                           purchases=purchases, usages=usages)
+                           purchases=purchases, usages=usages,
+                           org_stock=org_stock, orgs=orgs)
 
 
 @app.route('/parts/<int:id>/edit', methods=['GET', 'POST'])
@@ -389,7 +469,8 @@ def part_edit(id):
         flash('قطعه به‌روزرسانی شد.', 'success')
         return redirect(url_for('part_detail', id=id))
     tags = Tag.query.order_by(Tag.name).all()
-    return render_template('parts/form.html', part=part, tags=tags)
+    orgs = Organization.query.order_by(Organization.name).all()
+    return render_template('parts/form.html', part=part, tags=tags, orgs=orgs)
 
 
 @app.route('/parts/<int:id>/delete', methods=['POST'])
@@ -499,12 +580,203 @@ def tag_delete(id):
 
 
 # ---------------------------------------------------------------------------
+# سازمان‌ها
+# ---------------------------------------------------------------------------
+@app.route('/organizations')
+def orgs_list():
+    orgs = Organization.query.order_by(Organization.name).all()
+    org_data = []
+    for org in orgs:
+        pcount = Purchase.query.filter_by(organization_id=org.id).count()
+        tqty = db.session.query(func.sum(Purchase.quantity)) \
+            .filter_by(organization_id=org.id).scalar() or 0
+        tval = db.session.query(func.sum(Purchase.total_price)) \
+            .filter_by(organization_id=org.id).scalar() or 0.0
+        icount = Invoice.query.filter_by(organization_id=org.id).count()
+        org_data.append((org, pcount, tqty, tval, icount))
+    return render_template('organizations/list.html', org_data=org_data)
+
+
+@app.route('/organizations/create', methods=['POST'])
+def org_create():
+    name = request.form.get('name', '').strip()
+    if not name:
+        flash('نام سازمان الزامی است.', 'error')
+        return redirect(url_for('orgs_list'))
+    if Organization.query.filter_by(name=name).first():
+        flash('سازمانی با این نام وجود دارد.', 'error')
+        return redirect(url_for('orgs_list'))
+    db.session.add(Organization(
+        name=name,
+        is_supplier=request.form.get('is_supplier') == 'on',
+    ))
+    db.session.commit()
+    flash(f'سازمان «{name}» اضافه شد.', 'success')
+    return redirect(url_for('orgs_list'))
+
+
+@app.route('/organizations/<int:id>/edit', methods=['POST'])
+def org_edit(id):
+    org = Organization.query.get_or_404(id)
+    name = request.form.get('name', '').strip()
+    if name:
+        org.name = name
+    org.is_supplier = request.form.get('is_supplier') == 'on'
+    db.session.commit()
+    flash('سازمان به‌روزرسانی شد.', 'success')
+    return redirect(url_for('orgs_list'))
+
+
+@app.route('/organizations/<int:id>/delete', methods=['POST'])
+def org_delete(id):
+    org = Organization.query.get_or_404(id)
+    if org.is_self:
+        flash('سازمان شخصی قابل حذف نیست.', 'error')
+        return redirect(url_for('orgs_list'))
+    if org.invoices.count() > 0:
+        flash('این سازمان فاکتور دارد و قابل حذف نیست.', 'error')
+        return redirect(url_for('orgs_list'))
+    Purchase.query.filter_by(organization_id=id).update(
+        {'organization_id': None})
+    ProjectPart.query.filter_by(organization_id=id).update(
+        {'organization_id': None})
+    db.session.delete(org)
+    db.session.commit()
+    flash('سازمان حذف شد.', 'success')
+    return redirect(url_for('orgs_list'))
+
+
+# ---------------------------------------------------------------------------
+# فاکتورها
+# ---------------------------------------------------------------------------
+@app.route('/invoices')
+def invoices_list():
+    invoices = Invoice.query.order_by(Invoice.created_at.desc()).all()
+    return render_template('invoices/list.html', invoices=invoices)
+
+
+@app.route('/invoices/new', methods=['GET', 'POST'])
+def invoice_new():
+    orgs = Organization.query.filter_by(is_self=False) \
+        .order_by(Organization.name).all()
+    parts = Part.query.order_by(Part.name).all()
+    if request.method == 'POST':
+        org_id = request.form.get('organization_id', type=int)
+        if not org_id:
+            flash('انتخاب سازمان الزامی است.', 'error')
+            return render_template('invoices/form.html', orgs=orgs,
+                                   parts=parts, invoice=None)
+        inv = Invoice(
+            organization_id=org_id,
+            invoice_date=request.form.get('invoice_date', ''),
+            cost_date=request.form.get('cost_date', ''),
+            receipt_date=request.form.get('receipt_date', ''),
+            received=request.form.get('received') == 'on',
+            notes=request.form.get('notes', ''),
+        )
+        img = save_upload(request.files.get('invoice_image'))
+        if img:
+            inv.invoice_image_path = img
+        img2 = save_upload(request.files.get('receipt_image'))
+        if img2:
+            inv.receipt_image_path = img2
+        db.session.add(inv)
+        db.session.flush()
+        i = 0
+        while request.form.get(f'part_id_{i}'):
+            pid = request.form.get(f'part_id_{i}', type=int)
+            qty = request.form.get(f'quantity_{i}', type=int) or 1
+            up = request.form.get(f'unit_price_{i}', type=float) or 0.0
+            tp_str = (request.form.get(f'total_price_{i}') or '').strip()
+            try:
+                tp = float(tp_str) if tp_str else qty * up
+            except ValueError:
+                tp = qty * up
+            db.session.add(InvoiceItem(
+                invoice_id=inv.id, part_id=pid, quantity=qty,
+                unit_price=up, total_price=tp,
+                notes=request.form.get(f'notes_{i}', ''),
+            ))
+            i += 1
+        db.session.commit()
+        flash('فاکتور ایجاد شد.', 'success')
+        return redirect(url_for('invoice_detail', id=inv.id))
+    return render_template('invoices/form.html', orgs=orgs, parts=parts,
+                           invoice=None)
+
+
+@app.route('/invoices/<int:id>')
+def invoice_detail(id):
+    inv = Invoice.query.get_or_404(id)
+    items = inv.items.all()
+    return render_template('invoices/detail.html', invoice=inv, items=items)
+
+
+@app.route('/invoices/<int:id>/edit', methods=['GET', 'POST'])
+def invoice_edit(id):
+    inv = Invoice.query.get_or_404(id)
+    orgs = Organization.query.filter_by(is_self=False) \
+        .order_by(Organization.name).all()
+    parts = Part.query.order_by(Part.name).all()
+    if request.method == 'POST':
+        inv.organization_id = request.form.get('organization_id', type=int) \
+            or inv.organization_id
+        inv.invoice_date = request.form.get('invoice_date', '')
+        inv.cost_date = request.form.get('cost_date', '')
+        inv.receipt_date = request.form.get('receipt_date', '')
+        inv.received = request.form.get('received') == 'on'
+        inv.notes = request.form.get('notes', '')
+        img = save_upload(request.files.get('invoice_image'))
+        if img:
+            inv.invoice_image_path = img
+        img2 = save_upload(request.files.get('receipt_image'))
+        if img2:
+            inv.receipt_image_path = img2
+        InvoiceItem.query.filter_by(invoice_id=id).delete()
+        i = 0
+        while request.form.get(f'part_id_{i}'):
+            pid = request.form.get(f'part_id_{i}', type=int)
+            qty = request.form.get(f'quantity_{i}', type=int) or 1
+            up = request.form.get(f'unit_price_{i}', type=float) or 0.0
+            tp_str = (request.form.get(f'total_price_{i}') or '').strip()
+            try:
+                tp = float(tp_str) if tp_str else qty * up
+            except ValueError:
+                tp = qty * up
+            db.session.add(InvoiceItem(
+                invoice_id=id, part_id=pid, quantity=qty,
+                unit_price=up, total_price=tp,
+                notes=request.form.get(f'notes_{i}', ''),
+            ))
+            i += 1
+        db.session.commit()
+        flash('فاکتور به‌روزرسانی شد.', 'success')
+        return redirect(url_for('invoice_detail', id=id))
+    return render_template('invoices/form.html', orgs=orgs, parts=parts,
+                           invoice=inv)
+
+
+@app.route('/invoices/<int:id>/delete', methods=['POST'])
+def invoice_delete(id):
+    inv = Invoice.query.get_or_404(id)
+    db.session.delete(inv)
+    db.session.commit()
+    flash('فاکتور حذف شد.', 'success')
+    return redirect(url_for('invoices_list'))
+
+
+# ---------------------------------------------------------------------------
 # پروژه‌ها
 # ---------------------------------------------------------------------------
 @app.route('/projects')
 def projects_list():
-    projects = Project.query.order_by(Project.created_at.desc()).all()
-    return render_template('projects/list.html', projects=projects)
+    status = request.args.get('status', '')
+    query = Project.query
+    if status:
+        query = query.filter_by(status=status)
+    projects = query.order_by(Project.created_at.desc()).all()
+    return render_template('projects/list.html', projects=projects,
+                           status=status)
 
 
 @app.route('/projects/new', methods=['GET', 'POST'])
@@ -535,11 +807,12 @@ def project_detail(id):
     total_cost = sum((pp.part.avg_price or 0) * pp.quantity_active
                      for pp in project_parts if pp.part)
     all_parts = Part.query.order_by(Part.name).all()
+    orgs = Organization.query.order_by(Organization.name).all()
     images = ProjectImage.query.filter_by(project_id=id) \
         .order_by(ProjectImage.created_at.desc()).all()
     return render_template('projects/detail.html', project=project,
                            project_parts=project_parts, total_cost=total_cost,
-                           all_parts=all_parts, images=images)
+                           all_parts=all_parts, orgs=orgs, images=images)
 
 
 @app.route('/projects/<int:id>/edit', methods=['GET', 'POST'])
@@ -576,24 +849,27 @@ def project_delete(id):
 def project_add_part(id):
     project = Project.query.get_or_404(id)
     part_id = request.form.get('part_id', type=int)
+    org_id = request.form.get('organization_id', type=int)
     qty = request.form.get('quantity_used', type=int) or 0
     part = db.session.get(Part, part_id) if part_id else None
     if not part:
         flash('قطعه را انتخاب کنید.', 'error')
     elif qty <= 0:
         flash('تعداد باید بزرگ‌تر از صفر باشد.', 'error')
-    elif qty > part.quantity_free:
-        flash(f'موجودی آزاد «{part.name}» فقط {part.quantity_free} عدد است.',
-              'error')
     else:
-        pp = ProjectPart(
-            project_id=project.id, part_id=part.id, quantity_used=qty,
-            date_assigned=request.form.get('date_assigned', ''),
-            notes=request.form.get('notes', ''),
-        )
-        db.session.add(pp)
-        db.session.commit()
-        flash('قطعه به پروژه اضافه شد.', 'success')
+        free = part.free_for_org(org_id) if org_id else part.quantity_free
+        if qty > free:
+            flash(f'موجودی آزاد «{part.name}» فقط {free} عدد است.', 'error')
+        else:
+            pp = ProjectPart(
+                project_id=project.id, part_id=part.id,
+                organization_id=org_id, quantity_used=qty,
+                date_assigned=request.form.get('date_assigned', ''),
+                notes=request.form.get('notes', ''),
+            )
+            db.session.add(pp)
+            db.session.commit()
+            flash('قطعه به پروژه اضافه شد.', 'success')
     return redirect(url_for('project_detail', id=id))
 
 
@@ -623,7 +899,8 @@ def project_return_part(id, pp_id):
     else:
         pp.quantity_returned += qty
         db.session.commit()
-        flash(f'{qty} عدد «{pp.part.name}» به انبار برگشت و آزاد شد.', 'success')
+        flash(f'{qty} عدد «{pp.part.name}» به انبار برگشت و آزاد شد.',
+              'success')
     return redirect(url_for('project_detail', id=id))
 
 
@@ -641,7 +918,8 @@ def project_complete(id):
                 pp.quantity_returned += take
                 returned_total += take
         project.status = 'completed'
-        project.completed_at = request.form.get('completed_at', '') or jalali_today_str()
+        project.completed_at = request.form.get('completed_at', '') \
+            or jalali_today_str()
         db.session.commit()
         flash(f'پروژه به اتمام رسید. {returned_total} قطعه به انبار برگشت.',
               'success')
@@ -691,7 +969,8 @@ def ideas_list():
             else:
                 cost += (ip.estimated_price or 0) * ip.quantity_needed
         idea_costs[idea.id] = cost
-    return render_template('ideas/list.html', ideas=ideas, idea_costs=idea_costs)
+    return render_template('ideas/list.html', ideas=ideas,
+                           idea_costs=idea_costs)
 
 
 @app.route('/ideas/new', methods=['GET', 'POST'])
@@ -701,7 +980,12 @@ def idea_new():
         if not title:
             flash('عنوان ایده الزامی است.', 'error')
             return redirect(url_for('idea_new'))
-        idea = Idea(title=title, description=request.form.get('description', ''))
+        idea = Idea(
+            title=title,
+            description=request.form.get('description', ''),
+            links=request.form.get('links', ''),
+            status=request.form.get('status', 'pending'),
+        )
         db.session.add(idea)
         db.session.commit()
         flash('ایده ساخته شد.', 'success')
@@ -733,6 +1017,8 @@ def idea_edit(id):
             return redirect(url_for('idea_edit', id=id))
         idea.title = title
         idea.description = request.form.get('description', '')
+        idea.links = request.form.get('links', '')
+        idea.status = request.form.get('status', idea.status)
         db.session.commit()
         flash('ایده به‌روزرسانی شد.', 'success')
         return redirect(url_for('idea_detail', id=id))
@@ -762,7 +1048,8 @@ def idea_add_part(id):
         ip = IdeaPart(
             idea_id=idea.id, part_id=None, part_name_manual=name,
             quantity_needed=qty,
-            estimated_price=request.form.get('estimated_price', type=float) or 0.0,
+            estimated_price=request.form.get('estimated_price', type=float)
+            or 0.0,
             notes=notes,
         )
     else:
@@ -795,15 +1082,17 @@ def idea_remove_part(id, ip_id):
 def idea_convert(id):
     idea = Idea.query.get_or_404(id)
     if idea.converted_to_project_id:
-        flash('این ایده قبلاً به پروژه تبدیل شده است.', 'error')
+        flash('این ایده قبلاً به پروژه تبدیل شده.', 'error')
         return redirect(url_for('idea_detail', id=id))
-    project = Project(name=idea.title, description=idea.description,
-                      status='active', started_at=jalali_today_str())
+    project = Project(
+        name=idea.title, description=idea.description, status='active',
+        started_at=jalali_today_str(),
+    )
     db.session.add(project)
     db.session.flush()
     added = 0
-    for ip in idea.parts.all():
-        if ip.part and ip.quantity_needed <= ip.part.quantity_free:
+    for ip in idea.parts:
+        if ip.part and ip.part.quantity_free >= ip.quantity_needed:
             db.session.add(ProjectPart(
                 project_id=project.id, part_id=ip.part.id,
                 quantity_used=ip.quantity_needed,
@@ -811,9 +1100,352 @@ def idea_convert(id):
             ))
             added += 1
     idea.converted_to_project_id = project.id
+    idea.status = 'done'
     db.session.commit()
     flash(f'ایده به پروژه تبدیل شد ({added} قطعه اضافه شد).', 'success')
     return redirect(url_for('project_detail', id=project.id))
+
+
+# ---------------------------------------------------------------------------
+# پشتیبان‌گیری
+# ---------------------------------------------------------------------------
+def _build_export_data():
+    """ساخت دیکشنری export از تمام داده‌ها."""
+    data = {
+        'version': 1,
+        'exported_at': jalali_now_str(),
+        'organizations': [],
+        'tags': [],
+        'parts': [],
+        'projects': [],
+        'ideas': [],
+        'invoices': [],
+    }
+    for org in Organization.query.all():
+        data['organizations'].append({
+            'name': org.name, 'is_self': org.is_self,
+            'is_supplier': org.is_supplier,
+        })
+    for tag in Tag.query.all():
+        data['tags'].append({'name': tag.name, 'color': tag.color})
+    for part in Part.query.all():
+        p = {
+            'name': part.name, 'description': part.description,
+            'image_path': part.image_path,
+            'tags': [t.name for t in part.tags],
+            'purchases': [],
+        }
+        for pu in part.purchases:
+            p['purchases'].append({
+                'organization_name': pu.organization.name
+                if pu.organization else None,
+                'quantity': pu.quantity, 'unit_price': pu.unit_price,
+                'total_price': pu.total_price, 'vendor': pu.vendor,
+                'link': pu.link, 'purchase_date': pu.purchase_date,
+                'notes': pu.notes,
+            })
+        data['parts'].append(p)
+    for proj in Project.query.all():
+        pr = {
+            'name': proj.name, 'description': proj.description,
+            'status': proj.status, 'started_at': proj.started_at,
+            'completed_at': proj.completed_at,
+            'parts': [], 'images': [],
+        }
+        for pp in proj.parts:
+            pr['parts'].append({
+                'part_name': pp.part.name if pp.part else '',
+                'organization_name': pp.organization.name
+                if pp.organization else None,
+                'quantity_used': pp.quantity_used,
+                'quantity_returned': pp.quantity_returned,
+                'date_assigned': pp.date_assigned, 'notes': pp.notes,
+            })
+        for img in proj.images:
+            pr['images'].append({
+                'image_path': img.image_path, 'caption': img.caption,
+            })
+        data['projects'].append(pr)
+    for idea in Idea.query.all():
+        id_data = {
+            'title': idea.title, 'description': idea.description,
+            'links': idea.links, 'status': idea.status, 'parts': [],
+        }
+        for ip in idea.parts:
+            id_data['parts'].append({
+                'part_name': ip.part.name if ip.part else None,
+                'part_name_manual': ip.part_name_manual,
+                'quantity_needed': ip.quantity_needed,
+                'estimated_price': ip.estimated_price,
+                'notes': ip.notes,
+            })
+        data['ideas'].append(id_data)
+    for inv in Invoice.query.all():
+        inv_data = {
+            'organization_name': inv.organization.name
+            if inv.organization else '',
+            'invoice_date': inv.invoice_date,
+            'cost_date': inv.cost_date,
+            'receipt_date': inv.receipt_date,
+            'received': inv.received, 'notes': inv.notes, 'items': [],
+        }
+        for item in inv.items:
+            inv_data['items'].append({
+                'part_name': item.part.name if item.part else '',
+                'quantity': item.quantity,
+                'unit_price': item.unit_price,
+                'total_price': item.total_price,
+                'notes': item.notes,
+            })
+        data['invoices'].append(inv_data)
+    return data
+
+
+def _auto_backup():
+    """بکاپ خودکار از وضعیت فعلی. نام فایل برمی‌گرداند."""
+    data = _build_export_data()
+    ts = jalali_now_str().replace('/', '-').replace(' ', '_') \
+        .replace(':', '-')
+    fname = f'auto-backup-{ts}.zip'
+    fpath = os.path.join(BACKUP_FOLDER, fname)
+    with zipfile.ZipFile(fpath, 'w', zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr('data.json',
+                    json.dumps(data, ensure_ascii=False, indent=2))
+    return fname
+
+
+@app.route('/backup')
+def backup_page():
+    logs = BackupLog.query.order_by(BackupLog.created_at.desc()).all()
+    return render_template('backup.html', logs=logs)
+
+
+@app.route('/backup/export', methods=['POST'])
+def backup_export():
+    include_parts = request.form.get('parts') == 'on'
+    include_projects = request.form.get('projects') == 'on'
+    include_ideas = request.form.get('ideas') == 'on'
+    include_images = request.form.get('images') == 'on'
+
+    data = _build_export_data()
+    if not include_parts:
+        data['parts'] = []
+    if not include_projects:
+        data['projects'] = []
+    if not include_ideas:
+        data['ideas'] = []
+
+    ts = jalali_now_str().replace('/', '-').replace(' ', '_') \
+        .replace(':', '-')
+    fname = f'parts-backup-{ts}.zip'
+    fpath = os.path.join(BACKUP_FOLDER, fname)
+
+    with zipfile.ZipFile(fpath, 'w', zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr('data.json',
+                    json.dumps(data, ensure_ascii=False, indent=2))
+        if include_images:
+            img_paths = set()
+            for p in data['parts']:
+                if p.get('image_path'):
+                    img_paths.add(p['image_path'])
+            for pr in data['projects']:
+                for img in pr.get('images', []):
+                    if img.get('image_path'):
+                        img_paths.add(img['image_path'])
+            for ip in img_paths:
+                # image_path is like /static/uploads/xxx.jpg
+                rel = ip.lstrip('/')
+                full = os.path.join(BASEDIR, rel)
+                if os.path.exists(full):
+                    zf.write(full, f'images/{os.path.basename(ip)}')
+
+    log = BackupLog(
+        action='export', filename=fname,
+        detail=f'parts={include_parts}, projects={include_projects}, '
+               f'ideas={include_ideas}, images={include_images}',
+    )
+    db.session.add(log)
+    db.session.commit()
+    flash('فایل پشتیبان ایجاد شد.', 'success')
+    return send_file(fpath, as_attachment=True, download_name=fname)
+
+
+@app.route('/backup/import', methods=['POST'])
+def backup_import():
+    if 'backup_file' not in request.files:
+        flash('فایلی انتخاب نشده.', 'error')
+        return redirect(url_for('backup_page'))
+    f = request.files['backup_file']
+    if not f.filename.endswith('.zip'):
+        flash('فقط فایل ZIP قابل قبول است.', 'error')
+        return redirect(url_for('backup_page'))
+    try:
+        auto_fname = _auto_backup()
+        zf = zipfile.ZipFile(io.BytesIO(f.read()))
+        data = json.loads(zf.read('data.json'))
+
+        # پاک‌سازی (ترتیب FK)
+        ProjectImage.query.delete()
+        ProjectPart.query.delete()
+        Project.query.delete()
+        IdeaPart.query.delete()
+        Idea.query.delete()
+        InvoiceItem.query.delete()
+        Invoice.query.delete()
+        Purchase.query.delete()
+        db.session.execute(part_tag.delete())
+        Part.query.delete()
+        Tag.query.delete()
+        Organization.query.delete()
+        db.session.commit()
+
+        # استخراج تصاویر
+        for name in zf.namelist():
+            if name.startswith('images/'):
+                zf.extract(name, os.path.join(BASEDIR, 'static'))
+                src = os.path.join(BASEDIR, 'static', name)
+                dst = os.path.join(UPLOAD_FOLDER, os.path.basename(name))
+                if os.path.exists(src):
+                    shutil.move(src, dst)
+
+        # بازسازی: Organizations
+        org_map = {}
+        for o in data.get('organizations', []):
+            org = Organization(name=o['name'],
+                               is_self=o.get('is_self', False),
+                               is_supplier=o.get('is_supplier', False))
+            db.session.add(org)
+            db.session.flush()
+            org_map[o['name']] = org.id
+
+        # Tags
+        tag_map = {}
+        for t in data.get('tags', []):
+            tag = Tag(name=t['name'], color=t.get('color', '#8b5e3c'))
+            db.session.add(tag)
+            db.session.flush()
+            tag_map[t['name']] = tag
+
+        # Parts + Purchases
+        part_map = {}
+        for p in data.get('parts', []):
+            part = Part(name=p['name'],
+                        description=p.get('description', ''),
+                        image_path=p.get('image_path'))
+            for tname in p.get('tags', []):
+                if tname in tag_map:
+                    part.tags.append(tag_map[tname])
+            db.session.add(part)
+            db.session.flush()
+            part_map[p['name']] = part.id
+            for pu in p.get('purchases', []):
+                oid = org_map.get(pu.get('organization_name'))
+                db.session.add(Purchase(
+                    part_id=part.id, organization_id=oid,
+                    quantity=pu.get('quantity', 1),
+                    unit_price=pu.get('unit_price', 0),
+                    total_price=pu.get('total_price', 0),
+                    vendor=pu.get('vendor', ''),
+                    link=pu.get('link', ''),
+                    purchase_date=pu.get('purchase_date', ''),
+                    notes=pu.get('notes', ''),
+                ))
+
+        # Projects
+        for pr in data.get('projects', []):
+            proj = Project(name=pr['name'],
+                           description=pr.get('description', ''),
+                           status=pr.get('status', 'active'),
+                           started_at=pr.get('started_at', ''),
+                           completed_at=pr.get('completed_at', ''))
+            db.session.add(proj)
+            db.session.flush()
+            for pp in pr.get('parts', []):
+                pid = part_map.get(pp.get('part_name'))
+                oid = org_map.get(pp.get('organization_name'))
+                if pid:
+                    db.session.add(ProjectPart(
+                        project_id=proj.id, part_id=pid,
+                        organization_id=oid,
+                        quantity_used=pp.get('quantity_used', 1),
+                        quantity_returned=pp.get('quantity_returned', 0),
+                        date_assigned=pp.get('date_assigned', ''),
+                        notes=pp.get('notes', ''),
+                    ))
+            for img in pr.get('images', []):
+                ip = img.get('image_path', '')
+                if ip:
+                    new_path = '/static/uploads/' + os.path.basename(ip)
+                    db.session.add(ProjectImage(
+                        project_id=proj.id, image_path=new_path,
+                        caption=img.get('caption', ''),
+                    ))
+
+        # Ideas
+        for id_data in data.get('ideas', []):
+            idea = Idea(title=id_data['title'],
+                        description=id_data.get('description', ''),
+                        links=id_data.get('links', ''),
+                        status=id_data.get('status', 'pending'))
+            db.session.add(idea)
+            db.session.flush()
+            for ip in id_data.get('parts', []):
+                pid = part_map.get(ip.get('part_name')) \
+                    if ip.get('part_name') else None
+                db.session.add(IdeaPart(
+                    idea_id=idea.id, part_id=pid,
+                    part_name_manual=ip.get('part_name_manual', ''),
+                    quantity_needed=ip.get('quantity_needed', 1),
+                    estimated_price=ip.get('estimated_price', 0),
+                    notes=ip.get('notes', ''),
+                ))
+
+        # Invoices
+        for inv_data in data.get('invoices', []):
+            oid = org_map.get(inv_data.get('organization_name'))
+            if not oid:
+                continue
+            inv = Invoice(
+                organization_id=oid,
+                invoice_date=inv_data.get('invoice_date', ''),
+                cost_date=inv_data.get('cost_date', ''),
+                receipt_date=inv_data.get('receipt_date', ''),
+                received=inv_data.get('received', False),
+                notes=inv_data.get('notes', ''),
+            )
+            db.session.add(inv)
+            db.session.flush()
+            for item in inv_data.get('items', []):
+                pid = part_map.get(item.get('part_name'))
+                db.session.add(InvoiceItem(
+                    invoice_id=inv.id, part_id=pid,
+                    quantity=item.get('quantity', 1),
+                    unit_price=item.get('unit_price', 0),
+                    total_price=item.get('total_price', 0),
+                    notes=item.get('notes', ''),
+                ))
+
+        db.session.commit()
+        log = BackupLog(action='import', filename=f.filename,
+                        detail=f'auto-backup: {auto_fname}')
+        db.session.add(log)
+        db.session.commit()
+        flash('بازیابی با موفقیت انجام شد. بکاپ خودکار قبل از بازیابی '
+              'ذخیره شد.', 'success')
+    except Exception as e:
+        db.session.rollback()
+        flash(f'خطا در بازیابی: {e}', 'error')
+    return redirect(url_for('backup_page'))
+
+
+@app.route('/backup/download/<filename>')
+def backup_download(filename):
+    fname = os.path.basename(filename)
+    fpath = os.path.join(BACKUP_FOLDER, fname)
+    if not os.path.exists(fpath):
+        flash('فایل یافت نشد.', 'error')
+        return redirect(url_for('backup_page'))
+    return send_file(fpath, as_attachment=True, download_name=fname)
 
 
 # ---------------------------------------------------------------------------
