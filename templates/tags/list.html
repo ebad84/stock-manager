@@ -6,43 +6,53 @@
 </div>
 
 <div class="card">
-  <h2>افزودن تگ جدید</h2>
-  <form method="post" action="{{ url_for('tags_list') }}" class="inline-form" style="flex-wrap:wrap">
-    <input type="text" name="name" placeholder="نام تگ" required style="flex:1;min-width:180px">
-    <input type="color" name="color" value="#8b5e3c" title="رنگ تگ">
-    <button type="submit" class="btn">افزودن تگ</button>
+  <h3>➕ افزودن تگ</h3>
+  <form method="POST" action="{{ url_for('tags_list') }}"
+        style="display:flex;gap:.7rem;align-items:flex-end;flex-wrap:wrap">
+    <div class="form-group" style="margin:0;flex:1;min-width:200px">
+      <label>نام تگ:</label>
+      <input type="text" name="name" required placeholder="مثلاً: میکروکنترلر">
+    </div>
+    <div class="form-group" style="margin:0">
+      <label>رنگ:</label>
+      <input type="color" name="color" value="#8b5e3c"
+             style="width:50px;height:36px;padding:2px;border:1px solid var(--border);border-radius:4px">
+    </div>
+    <button type="submit" class="btn btn-success">افزودن</button>
   </form>
 </div>
 
-<div class="card">
-  <h2>تگ‌های موجود</h2>
-  {% if tag_data %}
-  <div style="display:flex;gap:.6rem;padding:.5rem 0;border-bottom:2px solid var(--border);font-weight:700;background:var(--th-bg)">
-    <span style="flex:1;min-width:150px;padding-right:.5rem">نام تگ</span>
-    <span style="width:60px;text-align:center">رنگ</span>
-    <span style="width:90px;text-align:center">تعداد قطعات</span>
-    <span style="width:150px;text-align:center">عملیات</span>
-  </div>
-
-  {% for tag, count in tag_data %}
-  <div style="display:flex;gap:.6rem;align-items:center;padding:.5rem 0;border-bottom:1px solid var(--border);flex-wrap:wrap">
-    <form method="post" action="{{ url_for('tag_edit', id=tag.id) }}" class="inline-form" style="flex:1;min-width:280px;flex-wrap:wrap">
-      <input type="text" name="name" value="{{ tag.name }}" required style="flex:1;min-width:150px">
-      <input type="color" name="color" value="{{ tag.color }}" title="رنگ تگ">
-      <span class="badge" style="background:{{ tag.color }}">{{ tag.name }}</span>
-      <button type="submit" class="btn btn-small">ذخیره</button>
-    </form>
-    <span style="width:90px;text-align:center">{{ count }}</span>
-    <form method="post" action="{{ url_for('tag_delete', id=tag.id) }}" style="width:150px;text-align:center"
-          onsubmit="return confirm('آیا از حذف این تگ مطمئن هستید؟')">
-      <button type="submit" class="btn btn-small btn-danger"
-              {{ 'disabled' if count > 0 }}
-              title="{{ 'ابتدا قطعات این تگ را جدا کنید' if count > 0 else 'حذف تگ' }}">حذف</button>
-    </form>
-  </div>
-  {% endfor %}
-  {% else %}
-  <p class="empty">هنوز تگی وجود ندارد.</p>
-  {% endif %}
+{% if tag_data %}
+<div class="table-wrap">
+  <table>
+    <tr><th>نام</th><th>رنگ</th><th>تعداد قطعات</th><th></th></tr>
+    {% for t, count in tag_data %}
+    <tr>
+      <td><span class="badge" style="background:{{ t.color }}">{{ t.name }}</span></td>
+      <td>
+        <span style="display:inline-block;width:28px;height:28px;background:{{ t.color }};border-radius:6px;vertical-align:middle"></span>
+        <code style="font-size:.8rem;margin-right:.4rem">{{ t.color }}</code>
+      </td>
+      <td>{{ count|persian }}</td>
+      <td style="white-space:nowrap">
+        <form method="POST" action="{{ url_for('tag_edit', id=t.id) }}"
+              style="display:inline-flex;gap:4px;align-items:center">
+          <input type="text" name="name" value="{{ t.name }}" style="width:110px">
+          <input type="color" name="color" value="{{ t.color }}"
+                 style="width:36px;height:30px;padding:1px;border:1px solid var(--border);border-radius:4px">
+          <button type="submit" class="btn btn-small btn-outline">✏️</button>
+        </form>
+        <form method="POST" action="{{ url_for('tag_delete', id=t.id) }}"
+              style="display:inline"
+              onsubmit="return confirm('حذف تگ «{{ t.name }}»؟')">
+          <button type="submit" class="btn btn-small btn-danger">🗑️</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
 </div>
+{% else %}
+<div class="card"><p style="color:var(--text-muted)">تگی ثبت نشده.</p></div>
+{% endif %}
 {% endblock %}

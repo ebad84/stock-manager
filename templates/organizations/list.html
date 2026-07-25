@@ -13,8 +13,9 @@
       <label>نام سازمان:</label>
       <input type="text" name="name" required placeholder="مثلاً: شرکت الف">
     </div>
-    <div class="form-group" style="margin:0">
-      <label><input type="checkbox" name="is_supplier"> تأمین‌کننده</label>
+    <div class="form-group" style="margin:0;display:flex;align-items:center;gap:.4rem;padding-bottom:.4rem">
+      <input type="checkbox" name="is_supplier" id="new-supplier" style="width:auto">
+      <label for="new-supplier" style="margin:0;cursor:pointer;white-space:nowrap">تأمین‌کننده</label>
     </div>
     <button type="submit" class="btn btn-success">افزودن</button>
   </form>
@@ -39,10 +40,12 @@
       <td style="white-space:nowrap">
         {% if not org.is_self %}
         <form method="POST" action="{{ url_for('org_edit', id=org.id) }}"
-              style="display:inline-flex;gap:4px;align-items:center">
-          <input type="text" name="name" value="{{ org.name }}" style="width:120px">
-          <label style="font-size:.8rem">
-            <input type="checkbox" name="is_supplier" {% if org.is_supplier %}checked{% endif %}> تأمین‌کننده
+              style="display:inline-flex;gap:6px;align-items:center;flex-wrap:nowrap">
+          <input type="text" name="name" value="{{ org.name }}" style="width:100px">
+          <label style="font-size:.8rem;display:flex;align-items:center;gap:3px;white-space:nowrap;cursor:pointer">
+            <input type="checkbox" name="is_supplier" style="width:auto"
+                   {% if org.is_supplier %}checked{% endif %}>
+            تأمین‌کننده
           </label>
           <button type="submit" class="btn btn-small btn-outline">✏️</button>
         </form>
