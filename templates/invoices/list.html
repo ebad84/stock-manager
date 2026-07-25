@@ -1,0 +1,60 @@
+{% extends 'base.html' %}
+{% block title %}فاکتورها — مدیریت قطعات{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>🧾 فاکتورها</h1>
+  <a href="{{ url_for('invoice_new') }}" class="btn">+ افزودن فاکتور</a>
+</div>
+
+<form method="get" action="{{ url_for('invoices_list') }}" class="filter-bar card">
+  <div class="form-group">
+    <label for="org_id">فیلتر سازمان</label>
+    <select id="org_id" name="org_id">
+      <option value="">همهٔ سازمان‌ها</option>
+      {% for org in orgs %}
+      <option value="{{ org.id }}" {{ 'selected' if org.id == org_id }}>{{ org.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button type="submit" class="btn">اعمال فیلتر</button>
+  <a href="{{ url_for('invoices_list') }}" class="btn btn-outline">پاک کردن</a>
+</form>
+
+<div class="card">
+  {% if invoices %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>سازمان</th><th>تاریخ فاکتور</th><th>تعداد اقلام</th><th>مبلغ کل</th><th>وضعیت دریافت</th><th>عملیات</th></tr>
+      </thead>
+      <tbody>
+        {% for inv in invoices %}
+        <tr>
+          <td>{{ inv.organization.name if inv.organization else '—' }}</td>
+          <td>{{ inv.invoice_date or '—' }}</td>
+          <td>{{ inv.total_quantity }}</td>
+          <td>{{ inv.total_cost | money }}</td>
+          <td>
+            {% if inv.received %}
+            <span class="badge badge-success">دریافت شده</span>
+            {% else %}
+            <span class="badge badge-danger">⚑ دریافت نشده</span>
+            {% endif %}
+          </td>
+          <td>
+            <a href="{{ url_for('invoice_detail', id=inv.id) }}" class="btn btn-small">مشاهده</a>
+            <form method="post" action="{{ url_for('invoice_delete', id=inv.id) }}" style="display:inline"
+                  onsubmit="return confirm('این فاکتور حذف شود؟')">
+              <button type="submit" class="btn btn-small btn-danger">حذف</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">فاکتوری وجود ندارد. <a href="{{ url_for('invoice_new') }}">افزودن فاکتور</a></p>
+  {% endif %}
+</div>
+{% endblock %}
