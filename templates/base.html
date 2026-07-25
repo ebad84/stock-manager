@@ -16,18 +16,12 @@
        class="{{ 'active' if request.endpoint == 'dashboard' }}">داشبورد</a>
     <a href="{{ url_for('parts_list') }}"
        class="{{ 'active' if request.endpoint and request.endpoint.startswith('part') }}">قطعات</a>
-    <a href="{{ url_for('organizations_list') }}"
-       class="{{ 'active' if request.endpoint and request.endpoint.startswith('organization') }}">سازمان‌ها</a>
-    <a href="{{ url_for('invoices_list') }}"
-       class="{{ 'active' if request.endpoint and request.endpoint.startswith('invoice') }}">فاکتورها</a>
     <a href="{{ url_for('tags_list') }}"
        class="{{ 'active' if request.endpoint and request.endpoint.startswith('tag') }}">تگ‌ها</a>
     <a href="{{ url_for('projects_list') }}"
        class="{{ 'active' if request.endpoint and request.endpoint.startswith('project') }}">پروژه‌ها</a>
     <a href="{{ url_for('ideas_list') }}"
        class="{{ 'active' if request.endpoint and request.endpoint.startswith('idea') }}">ایده‌ها</a>
-    <a href="{{ url_for('backup_page') }}"
-       class="{{ 'active' if request.endpoint and request.endpoint.startswith('backup') }}">پشتیبان</a>
   </nav>
 
   <div class="container">
@@ -44,16 +38,29 @@
 
   <footer>اپلیکیشن مدیریت قطعات الکترونیکی — ساخته‌شده با Flask</footer>
 
-  <script src="{{ url_for('static', filename='js/jalaali.js') }}"></script>
-  <script src="{{ url_for('static', filename='js/jalali-picker.js') }}"></script>
   <script>
-    // محاسبهٔ خودکار قیمت کل = تعداد × قیمت تک (فیلد کل قابل ویرایش باقی می‌ماند)
+    // محاسبهٔ خودکار قیمت کل = تعداد × قیمت تک.
+    // فیلد قیمت کل قابل ویرایش باقی می‌ماند (مثلاً برای اعمال تخفیف).
     function autoTotal(qtyId, unitId, totalId) {
       var q = parseFloat(document.getElementById(qtyId).value) || 0;
       var u = parseFloat(document.getElementById(unitId).value) || 0;
       var t = q * u;
       document.getElementById(totalId).value = t > 0 ? Math.round(t) : '';
     }
+    // پیش‌نمایش عکس قبل از آپلود
+    function previewImage(input, previewId) {
+      var preview = document.getElementById(previewId);
+      if (input.files && input.files[0]) {
+        var reader = new FileReader();
+        reader.onload = function (e) {
+          preview.src = e.target.result;
+          preview.style.display = 'block';
+        };
+        reader.readAsDataURL(input.files[0]);
+      }
+    }
   </script>
+  <script src="{{ url_for('static', filename='js/jalaali.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/jalali-picker.js') }}"></script>
 </body>
 </html>
