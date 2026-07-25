@@ -105,6 +105,7 @@ class Purchase(db.Model):
     part_id = db.Column(db.Integer, db.ForeignKey('part.id'), nullable=False)
     organization_id = db.Column(db.Integer, db.ForeignKey('organization.id'),
                                 nullable=True)
+    invoice_id = db.Column(db.Integer, db.ForeignKey('invoice.id'), nullable=True)
     purchase_date = db.Column(db.String(20), default='')   # از date picker (ISO)
     quantity = db.Column(db.Integer, nullable=False, default=0)
     unit_price = db.Column(db.Float, default=0.0)          # قیمت تک
@@ -115,6 +116,7 @@ class Purchase(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     organization = db.relationship('Organization', backref='purchases')
+    invoice = db.relationship('Invoice', backref='purchases')
 
     def __repr__(self):
         return f'<Purchase part={self.part_id} qty={self.quantity}>'

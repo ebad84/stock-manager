@@ -657,8 +657,7 @@ def invoices_list():
 
 @app.route('/invoices/new', methods=['GET', 'POST'])
 def invoice_new():
-    orgs = Organization.query.filter_by(is_self=False) \
-        .order_by(Organization.name).all()
+    orgs = Organization.query.order_by(Organization.name).all()
     parts = Part.query.order_by(Part.name).all()
     if request.method == 'POST':
         org_id = request.form.get('organization_id', type=int)
@@ -697,6 +696,17 @@ def invoice_new():
                 unit_price=up, total_price=tp,
                 notes=request.form.get(f'notes_{i}', ''),
             ))
+            # ایجاد Purchase برای افزایش موجودی قطعه
+            if pid:
+                org = db.session.get(Organization, org_id)
+                db.session.add(Purchase(
+                    part_id=pid, organization_id=org_id,
+                    invoice_id=inv.id,
+                    purchase_date=request.form.get('invoice_date', ''),
+                    quantity=qty, unit_price=up, total_price=tp,
+                    vendor=org.name if org else '',
+                    notes=f'از فاکتور #{inv.id}',
+                ))
             i += 1
         db.session.commit()
         flash('فاکتور ایجاد شد.', 'success')
@@ -715,8 +725,7 @@ def invoice_detail(id):
 @app.route('/invoices/<int:id>/edit', methods=['GET', 'POST'])
 def invoice_edit(id):
     inv = Invoice.query.get_or_404(id)
-    orgs = Organization.query.filter_by(is_self=False) \
-        .order_by(Organization.name).all()
+    orgs = Organization.query.order_by(Organization.name).all()
     parts = Part.query.order_by(Part.name).all()
     if request.method == 'POST':
         inv.organization_id = request.form.get('organization_id', type=int) \
@@ -733,6 +742,8 @@ def invoice_edit(id):
         if img2:
             inv.receipt_image_path = img2
         InvoiceItem.query.filter_by(invoice_id=id).delete()
+        # حذف Purchaseهای قبلی این فاکتور
+        Purchase.query.filter_by(invoice_id=id).delete()
         i = 0
         while request.form.get(f'part_id_{i}'):
             pid = request.form.get(f'part_id_{i}', type=int)
@@ -748,6 +759,17 @@ def invoice_edit(id):
                 unit_price=up, total_price=tp,
                 notes=request.form.get(f'notes_{i}', ''),
             ))
+            # ایجاد Purchase جدید برای افزایش موجودی
+            if pid:
+                org = db.session.get(Organization, inv.organization_id)
+                db.session.add(Purchase(
+                    part_id=pid, organization_id=inv.organization_id,
+                    invoice_id=id,
+                    purchase_date=request.form.get('invoice_date', ''),
+                    quantity=qty, unit_price=up, total_price=tp,
+                    vendor=org.name if org else '',
+                    notes=f'از فاکتور #{id}',
+                ))
             i += 1
         db.session.commit()
         flash('فاکتور به‌روزرسانی شد.', 'success')
@@ -759,6 +781,8 @@ def invoice_edit(id):
 @app.route('/invoices/<int:id>/delete', methods=['POST'])
 def invoice_delete(id):
     inv = Invoice.query.get_or_404(id)
+    # حذف Purchaseهای مرتبط با این فاکتور
+    Purchase.query.filter_by(invoice_id=id).delete()
     db.session.delete(inv)
     db.session.commit()
     flash('فاکتور حذف شد.', 'success')
