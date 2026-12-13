@@ -97,10 +97,69 @@ python app.py
 برای اجرای عملیاتی با Gunicorn (در لینوکس/مک):
 
 ```bash
-gunicorn --bind 0.0.0.0:5000 --workers 2 --threads 4 app:app
+gunicorn --bind 0.0.0.0:5000 --workers 2 --threads 4 wsgi:app
+```
+
+و در ویندوز با Waitress (سرور تولیدی پایتون):
+
+```bat
+deploy\run-windows.bat
 ```
 
 سپس مرورگر را روی `http://localhost:5000` باز کنید.
+
+---
+
+## روش ۳: اجرا به‌صورت سرویس سیستمی (بدون داکر)
+
+اگر نمی‌خواهید از داکر استفاده کنید و می‌خواهید برنامه همراه با روشن شدن سیستم یا سرور به‌صورت خودکار در پس‌زمینه اجرا شود:
+
+### الف) سرویس `systemd` در لینوکس (اوبونتو، دبیان، رزبری پای)
+
+اسکریپت آماده، محیط مجازی پایتون را می‌سازد، رابط کاربری را بیلد می‌کند، فایل `.env` با کلید امن تصادفی ایجاد می‌کند و سرویس را با کاربر غیرروت فعال می‌کند:
+
+```bash
+git clone https://github.com/ebad84/stock-manager.git
+cd stock-manager
+sudo bash deploy/install-service.sh
+```
+
+دستورات مدیریت سرویس:
+
+```bash
+sudo systemctl status stock-manager      # بررسی وضعیت
+sudo systemctl restart stock-manager     # ری‌استارت
+sudo systemctl stop stock-manager        # توقف
+sudo journalctl -u stock-manager -f      # مشاهده لاگ‌ها
+```
+
+فایل سرویس آماده در مسیر `deploy/stock-manager.service` قرار دارد و می‌توانید پورت یا مسیر نصب را در `.env` تغییر دهید.
+
+### ب) سرویس در ویندوز (با NSSM و Waitress)
+
+۱. ابتدا یک‌بار فایل `deploy\run-windows.bat` را اجرا کنید تا `.venv` و `frontend\dist` ساخته شوند.
+۲. ابزار رایگان [NSSM](https://nssm.cc/) را دانلود کرده و در Command Prompt با دسترسی Administrator اجرا کنید:
+
+```bat
+nssm install StockManager "C:\path\to\stock-manager\.venv\Scripts\python.exe" "C:\path\to\stock-manager\wsgi.py"
+nssm set StockManager AppDirectory "C:\path\to\stock-manager"
+nssm start StockManager
+```
+
+از این پس برنامه با هر بار روشن شدن ویندوز، خودکار در پس‌زمینه روی `http://localhost:5000` بالا می‌آید.
+
+---
+
+## داکر بهتر است یا سرویس مستقیم؟
+
+| معیار | Docker Compose | سرویس مستقیم (`systemd` / ویندوز) |
+|---|---|---|
+| **سهولت نصب** | عالی (یک دستور؛ بدون نیاز به نصب Python و Node) | نیاز به نصب Python و یک‌بار Node روی سیستم |
+| **مصرف رم و منابع** | کمی بیشتر (مخصوصاً در ویندوز با Docker Desktop) | بسیار سبک و کم‌مصرف (مناسب رزبری پای یا سیستم شخصی) |
+| **تداخل نسخه‌ها** | صفر (کاملاً ایزوله) | مدیریت با `.venv` |
+| **انتقال و بکاپ سرور** | بسیار ساده (کپی پروژه + پوشه `data`) | ساده (کپی پوشه `data` و اجرای اسکریپت سرویس) |
+
+**پیشنهاد عملی:** روی سرور لینوکسی که چند سرویس دیگر دارد، **داکر** تمیزتر و بی‌دردسرتر است؛ اما روی **لپ‌تاپ/ویندوز شخصی** یا **رزبری پای با رم محدود**، **سرویس مستقیم (بدون داکر)** سبک‌تر و سریع‌تر اجرا می‌شود.
 
 ---
 

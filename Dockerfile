@@ -28,7 +28,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy Python Flask application source
-COPY app.py models.py scraper.py jalali_utils.py security.py backup_service.py ./
+COPY app.py wsgi.py models.py scraper.py jalali_utils.py security.py backup_service.py ./
 COPY tests ./tests
 
 # Copy compiled frontend SPA + bundled part images from Stage 1
