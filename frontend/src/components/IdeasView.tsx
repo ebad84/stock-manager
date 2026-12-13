@@ -12,6 +12,7 @@ import { api } from '../api';
 import { formatMoney, toPersianDigits } from '../lib/jalali';
 import type { IdeaDetailDTO, IdeaStatus, IdeaSummary, PartSummary } from '../lib/types';
 import { ConfirmDialog } from './ConfirmDialog';
+import { PriceInput } from './PriceInput';
 
 const IDEA_STATUS: Record<IdeaStatus, { label: string; cls: string }> = {
   pending: { label: 'در انتظار', cls: 'text-amber-700 dark:text-amber-400 font-semibold' },
@@ -477,12 +478,11 @@ export function IdeaDetailView({
                 <label htmlFor="ip-price" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                   قیمت تخمینی واحد (تومان)
                 </label>
-                <input
+                <PriceInput
                   id="ip-price"
-                  type="number"
-                  min="0"
                   value={estPrice}
-                  onChange={(e) => setEstPrice(e.target.value)}
+                  onChange={setEstPrice}
+                  placeholder="۰"
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-950 px-3 py-2 text-sm font-mono tabular-nums"
                 />
               </div>

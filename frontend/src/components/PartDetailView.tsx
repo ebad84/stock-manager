@@ -30,6 +30,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { JalaliDateInput } from './JalaliDateInput';
 import { PartImage } from './PartImage';
 import { PartFormModal } from './PartsView';
+import { PriceInput } from './PriceInput';
 
 interface PartDetailViewProps {
   detail: PartDetailDTO;
@@ -914,15 +915,14 @@ export function PartDetailView({
               >
                 قیمت واحد (تومان)
               </label>
-              <input
+              <PriceInput
                 id="add-p-unit"
-                type="number"
-                min="0"
                 value={unitPrice}
-                onChange={(e) => {
-                  setUnitPrice(e.target.value);
-                  recalc(quantity, e.target.value);
+                onChange={(raw) => {
+                  setUnitPrice(raw);
+                  recalc(quantity, raw);
                 }}
+                placeholder="۰"
                 className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-3 text-sm font-mono tabular-nums"
               />
             </div>
@@ -936,12 +936,10 @@ export function PartDetailView({
               >
                 قیمت کل (تومان)
               </label>
-              <input
+              <PriceInput
                 id="add-p-total"
-                type="number"
-                min="0"
                 value={totalPrice}
-                onChange={(e) => setTotalPrice(e.target.value)}
+                onChange={setTotalPrice}
                 placeholder="محاسبه خودکار"
                 className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-3 text-sm font-mono tabular-nums"
               />

@@ -198,6 +198,20 @@ export function formatMoney(value: number | null | undefined): string {
   return toPersianDigits(formatted);
 }
 
+/** Strips non-digits (converting Persian/Arabic digits to English) for clean numeric state. */
+export function parsePriceInput(raw: string): string {
+  const digits = toEnglishDigits(raw).replace(/[^\d]/g, '');
+  if (!digits) return '';
+  return digits.replace(/^0+(?=\d)/, '');
+}
+
+/** Formats a numeric price string with thousand-separator commas (e.g. 1250000 -> 1,250,000). */
+export function formatPriceInput(raw: string): string {
+  const clean = parsePriceInput(raw);
+  if (!clean) return '';
+  return clean.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
 export function parseJalaliDate(str: string): { jy: number; jm: number; jd: number } | null {
   const normalized = toEnglishDigits(str.trim()).replace(/-/g, '/');
   const match = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(normalized);

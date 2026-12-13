@@ -11,6 +11,7 @@ import type {
 import { ConfirmDialog } from './ConfirmDialog';
 import { JalaliDateInput } from './JalaliDateInput';
 import { PartImage } from './PartImage';
+import { PriceInput } from './PriceInput';
 
 interface InvoicesViewProps {
   invoices: InvoiceSummary[];
@@ -665,23 +666,21 @@ function InvoiceFormModal({
                   </div>
                   <div className="sm:col-span-2">
                     <label className="block text-[11px] font-medium text-slate-500 mb-1">قیمت واحد</label>
-                    <input
-                      type="number"
-                      min="0"
+                    <PriceInput
                       aria-label={`قیمت واحد ردیف ${idx + 1}`}
                       value={row.unitPrice}
-                      onChange={(e) => updateRow(row.uid, { unitPrice: e.target.value }, true)}
+                      onChange={(raw) => updateRow(row.uid, { unitPrice: raw }, true)}
+                      placeholder="۰"
                       className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-2.5 py-1.5 text-sm font-mono tabular-nums"
                     />
                   </div>
                   <div className="sm:col-span-2">
                     <label className="block text-[11px] font-medium text-slate-500 mb-1">قیمت کل</label>
-                    <input
-                      type="number"
-                      min="0"
+                    <PriceInput
                       aria-label={`قیمت کل ردیف ${idx + 1}`}
                       value={row.totalPrice}
-                      onChange={(e) => updateRow(row.uid, { totalPrice: e.target.value })}
+                      onChange={(raw) => updateRow(row.uid, { totalPrice: raw })}
+                      placeholder="۰"
                       className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-2.5 py-1.5 text-sm font-mono tabular-nums"
                     />
                   </div>
