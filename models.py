@@ -551,28 +551,28 @@ def seed_initial_data(seed_demo: bool = True) -> None:
     p_esp = Part(
         name="ESP32-WROOM-32 DevKit USB-C",
         description="برد توسعه دوهسته‌ای ESP32 با Wi-Fi و Bluetooth داخلی و درگاه USB-C، مناسب پروژه‌های اینترنت اشیا.",
-        image_path="/src/assets/images/esp32-devkit.jpg",
+        image_path="/src/assets/images/part_esp32_board_1797150991153.jpg",
         created_at="۱۴۰۵/۰۴/۱۲",
         tags=[tag_map["میکروکنترلر"], tag_map["ماژول ارتباطی"]],
     )
     p_oled = Part(
         name="نمایشگر OLED 0.96 اینچ I2C",
         description="نمایشگر گرافیکی ۱۲۸×۶۴ پیکسل تک‌رنگ سفید با رابط I2C و درایور SSD1306.",
-        image_path="/src/assets/images/oled-display.jpg",
+        image_path="/src/assets/images/part_oled_display_1797150992081.jpg",
         created_at="۱۴۰۵/۰۴/۱۵",
         tags=[tag_map["نمایشگر"]],
     )
     p_dht = Part(
         name="سنسور دما و رطوبت DHT22 (AM2302)",
         description="سنسور دیجیتال دقیق برای اندازه‌گیری دمای محیط (۴۰- تا ۸۰+ درجه) و رطوبت نسبی با خروجی تک‌سیم.",
-        image_path="/src/assets/images/dht22-sensor.jpg",
+        image_path="/src/assets/images/part_dht22_sensor_1797151002839.jpg",
         created_at="۱۴۰۵/۰۴/۱۸",
         tags=[tag_map["سنسور"]],
     )
     p_relay = Part(
         name="ماژول رله ۴ کاناله ۵ ولت اپتوکوپلردار",
         description="رله ۴ کاناله ۱۰ آمپر با ایزولاسیون اپتوکوپلر، مناسب کنترل پمپ آب و روشنایی AC.",
-        image_path="/src/assets/images/relay-module.jpg",
+        image_path="/src/assets/images/part_relay_module_1797150993910.jpg",
         created_at="۱۴۰۵/۰۴/۲۱",
         tags=[tag_map["برق/منبع تغذیه"], tag_map["قطعه جانبی"]],
     )
