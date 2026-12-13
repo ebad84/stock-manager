@@ -133,6 +133,12 @@ export function ProjectsView({
                         >
                           {proj.name}
                         </button>
+                        {proj.invoiceCount > 0 && (
+                          <div className="mt-0.5 text-[11px] text-[#7a5436] dark:text-[#d9a773] tabular-nums">
+                            {toPersianDigits(proj.invoiceCount)} فاکتور متصل ·{' '}
+                            {formatMoney(proj.invoicesTotalCost)} ت
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 text-xs">
                         <span className={st.cls}>{st.text}</span>

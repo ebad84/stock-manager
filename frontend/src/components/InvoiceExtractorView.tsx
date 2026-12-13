@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
+  Check,
   CheckCircle2,
   Code2,
   ExternalLink,
@@ -9,6 +10,7 @@ import {
   FileJson,
   FileSpreadsheet,
   FileText,
+  FolderKanban,
   Globe,
   Loader2,
   PackageCheck,
@@ -17,6 +19,7 @@ import {
   Printer,
   RotateCcw,
   Save,
+  Tag as TagIcon,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -40,13 +43,18 @@ import type {
   InvoiceDetailDTO,
   OrganizationSummary,
   PartSummary,
+  ProjectSummary,
+  TagSummary,
 } from '../lib/types';
+import { InlineTagPicker } from './InlineTagPicker';
 import { JalaliDateInput } from './JalaliDateInput';
 import { PriceInput } from './PriceInput';
 
 interface InvoiceExtractorViewProps {
   orgs: OrganizationSummary[];
   parts: PartSummary[];
+  tags: TagSummary[];
+  projects: ProjectSummary[];
   onInvoiceSaved: (saved: InvoiceDetailDTO) => Promise<void>;
   onRefreshRefs: () => Promise<void>;
   onToast: (kind: 'success' | 'error', text: string) => void;
@@ -68,6 +76,8 @@ interface EditableItem {
   linkMode: string;
   /** Auto-match hint when matched automatically against existing inventory */
   autoMatchReason: PartMatchReason | null;
+  /** Selected tag IDs for new or linked existing part */
+  tagIds: number[];
 }
 
 interface SaveProgressState {
@@ -98,6 +108,8 @@ function suggestOrgId(storeName: string, orgs: OrganizationSummary[]): string {
 export function InvoiceExtractorView({
   orgs,
   parts,
+  tags,
+  projects,
   onInvoiceSaved,
   onRefreshRefs,
   onToast,
@@ -123,6 +135,7 @@ export function InvoiceExtractorView({
   const [trackingCode, setTrackingCode] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('');
   const [notes, setNotes] = useState('');
+  const [selectedProjectIds, setSelectedProjectIds] = useState<number[]>([]);
   const [received, setReceived] = useState(true);
   const [includeShippingRow, setIncludeShippingRow] = useState(true);
   const [enrichNewPartsFromUrl, setEnrichNewPartsFromUrl] = useState(true);
@@ -144,6 +157,7 @@ export function InvoiceExtractorView({
     setDiscount(data.discountToman > 0 ? String(data.discountToman) : '');
     setTrackingCode(data.trackingCode || '');
     setPaymentMethod(data.paymentMethod || '');
+    setSelectedProjectIds([]);
     setReceived(true);
     setIncludeShippingRow(data.shippingCostToman > 0);
     setEnrichNewPartsFromUrl(true);
@@ -159,6 +173,7 @@ export function InvoiceExtractorView({
     setItems(
       data.items.map((it, idx) => {
         const match = matchExtractedItemToPart(it, parts);
+        const matchedPart = match ? parts.find((p) => p.id === match.partId) : undefined;
         return {
           uid: idx + 1,
           name: it.name,
@@ -174,6 +189,7 @@ export function InvoiceExtractorView({
           // Matched existing part -> add to it automatically; unmatched -> default to creating new part
           linkMode: match ? String(match.partId) : 'create',
           autoMatchReason: match ? match.reason : null,
+          tagIds: matchedPart ? [...matchedPart.tagIds] : [],
         };
       }),
     );
@@ -232,8 +248,12 @@ export function InvoiceExtractorView({
       prev.map((row) => {
         if (row.uid !== uid) return row;
         const next = { ...row, ...patch };
-        if ('linkMode' in patch) {
+        if ('linkMode' in patch && patch.linkMode !== undefined) {
           next.autoMatchReason = null;
+          if (/^\d+$/.test(patch.linkMode)) {
+            const existingPart = parts.find((p) => String(p.id) === patch.linkMode);
+            if (existingPart) next.tagIds = [...existingPart.tagIds];
+          }
         }
         if (recalcTotal) {
           const q = Number(next.quantity) || 0;
@@ -242,6 +262,25 @@ export function InvoiceExtractorView({
         }
         return next;
       }),
+    );
+  };
+
+  const applyBulkTag = (tagId: number) => {
+    setItems((prev) => {
+      const targetRows = prev.filter((r) => r.linkMode !== '');
+      if (targetRows.length === 0) return prev;
+      const allHave = targetRows.every((r) => r.tagIds.includes(tagId));
+      return prev.map((r) => {
+        if (r.linkMode === '') return r;
+        if (allHave) return { ...r, tagIds: r.tagIds.filter((id) => id !== tagId) };
+        return r.tagIds.includes(tagId) ? r : { ...r, tagIds: [...r.tagIds, tagId] };
+      });
+    });
+  };
+
+  const toggleProject = (projectId: number) => {
+    setSelectedProjectIds((prev) =>
+      prev.includes(projectId) ? prev.filter((id) => id !== projectId) : [...prev, projectId],
     );
   };
 
@@ -262,6 +301,7 @@ export function InvoiceExtractorView({
         totalPriceOriginal: 0,
         linkMode: 'create',
         autoMatchReason: null,
+        tagIds: [],
       },
     ]);
     setNextUid((u) => u + 1);
@@ -439,6 +479,7 @@ export function InvoiceExtractorView({
         unitPrice: number;
         totalPrice: number;
         notes: string;
+        tagIds?: number[];
       }> = [];
 
       const createdPartCache = new Map<string, number>();
@@ -526,7 +567,7 @@ export function InvoiceExtractorView({
               description: descParts.join('\n\n').trim(),
               sourceUrl: row.productUrl.trim() || undefined,
               imagePath: finalImagePath,
-              tagIds: [],
+              tagIds: row.tagIds,
             });
             partId = createdPart.id;
             createdPartCache.set(dedupKey, partId);
@@ -557,6 +598,7 @@ export function InvoiceExtractorView({
           unitPrice: unitP,
           totalPrice: totalP,
           notes: itemNoteParts.join(' · '),
+          ...(partId !== null ? { tagIds: row.tagIds } : {}),
         });
       }
 
@@ -583,6 +625,7 @@ export function InvoiceExtractorView({
         receiptDate: received ? invoiceDate || jalaliTodayStr() : '',
         received,
         notes,
+        ...(selectedProjectIds.length > 0 ? { projectIds: selectedProjectIds } : {}),
         items: resolvedItems,
       });
 
@@ -1007,6 +1050,35 @@ export function InvoiceExtractorView({
                 )}
               </div>
             </div>
+
+            {projects.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+                  <FolderKanban size={13} className="text-[#8b5e3c] dark:text-[#d9a773]" />
+                  <span>اختصاص به پروژه (اختیاری):</span>
+                </span>
+                {projects.map((pr) => {
+                  const active = selectedProjectIds.includes(pr.id);
+                  return (
+                    <button
+                      key={pr.id}
+                      type="button"
+                      disabled={saving}
+                      aria-pressed={active}
+                      onClick={() => toggleProject(pr.id)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-xs font-medium transition-colors ${
+                        active
+                          ? 'border-[#8b5e3c] dark:border-[#d9a773] bg-[#ede5d4] dark:bg-[#3a2b20] text-[#5c3d28] dark:text-[#f0cda5]'
+                          : 'border-[#d8ccb8] dark:border-[#4d3729] bg-[#faf7f2] dark:bg-[#1e150f] text-slate-600 dark:text-slate-300 hover:bg-[#f1e8d8]'
+                      }`}
+                    >
+                      <span>{pr.name}</span>
+                      {active && <Check size={11} />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           {/* Editable Items Table */}
@@ -1051,6 +1123,37 @@ export function InvoiceExtractorView({
                 </button>
               </div>
             </div>
+
+            {tags.length > 0 && items.some((r) => r.linkMode !== '') && (
+              <div className="px-5 py-2.5 border-b border-[#d8ccb8] dark:border-[#4d3729] bg-[#f4ede0]/70 dark:bg-[#2a1f17]/60 flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 ml-1">
+                  <TagIcon size={12} className="text-[#8b5e3c] dark:text-[#d9a773]" />
+                  <span>اعمال تگ به همه قطعات:</span>
+                </span>
+                {tags.map((tag) => {
+                  const targets = items.filter((r) => r.linkMode !== '');
+                  const allHave = targets.length > 0 && targets.every((r) => r.tagIds.includes(tag.id));
+                  return (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      disabled={saving}
+                      aria-pressed={allHave}
+                      onClick={() => applyBulkTag(tag.id)}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        allHave
+                          ? 'border-[#8b5e3c] dark:border-[#d9a773] bg-[#ede5d4] dark:bg-[#3a2b20] text-slate-900 dark:text-white'
+                          : 'border-[#d8ccb8] dark:border-[#3e2c20] bg-[#faf7f2] dark:bg-[#241a13] text-slate-600 dark:text-slate-300 hover:bg-[#ede5d4]/80'
+                      }`}
+                    >
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: tag.color }} />
+                      <span>{tag.name}</span>
+                      {allHave && <Check size={10} />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -1139,6 +1242,18 @@ export function InvoiceExtractorView({
                                   ? 'قطعه جدید · دریافت عکس و مشخصات از لینک'
                                   : 'قطعه جدید · ثبت با اطلاعات فاکتور'}
                               </span>
+                            </div>
+                          )}
+                          {(isCreatingNew || isExistingLinked) && tags.length > 0 && (
+                            <div className="pt-1">
+                              <InlineTagPicker
+                                tags={tags}
+                                selectedIds={row.tagIds}
+                                onChange={(nextIds) => updateItem(row.uid, { tagIds: nextIds })}
+                                disabled={saving}
+                                compact
+                                label={`انتخاب تگ‌های ردیف ${idx + 1}`}
+                              />
                             </div>
                           )}
                         </td>

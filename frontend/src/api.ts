@@ -166,12 +166,14 @@ export const api = {
     notes?: string;
     invoiceImageDataUrl?: string;
     receiptImageDataUrl?: string;
+    projectIds?: number[];
     items: Array<{
       partId: number | null;
       quantity: number;
       unitPrice: number;
       totalPrice?: number | null;
       notes?: string;
+      tagIds?: number[];
     }>;
   }) => request<InvoiceDetailDTO>('/api/invoices', { method: 'POST', body: JSON.stringify(payload) }),
   updateInvoice: (
@@ -185,12 +187,16 @@ export const api = {
       notes?: string;
       invoiceImageDataUrl?: string;
       receiptImageDataUrl?: string;
+      removeInvoiceImage?: boolean;
+      removeReceiptImage?: boolean;
+      projectIds?: number[];
       items: Array<{
         partId: number | null;
         quantity: number;
         unitPrice: number;
         totalPrice?: number | null;
         notes?: string;
+        tagIds?: number[];
       }>;
     },
   ) =>
@@ -264,6 +270,20 @@ export const api = {
     }),
   removeProjectImage: (projectId: number, imageId: number) =>
     request<{ ok: true }>(`/api/projects/${projectId}/images/${imageId}`, { method: 'DELETE' }),
+  setProjectInvoices: (projectId: number, invoiceIds: number[]) =>
+    request<ProjectDetailDTO>(`/api/projects/${projectId}/invoices`, {
+      method: 'PUT',
+      body: JSON.stringify({ invoiceIds }),
+    }),
+  addProjectInvoices: (projectId: number, invoiceIds: number[]) =>
+    request<ProjectDetailDTO>(`/api/projects/${projectId}/invoices`, {
+      method: 'POST',
+      body: JSON.stringify({ invoiceIds }),
+    }),
+  removeProjectInvoice: (projectId: number, invoiceId: number) =>
+    request<{ ok: true }>(`/api/projects/${projectId}/invoices/${invoiceId}`, {
+      method: 'DELETE',
+    }),
 
   // Ideas
   listIdeas: () => request<IdeaSummary[]>('/api/ideas'),

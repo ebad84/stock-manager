@@ -245,12 +245,19 @@ export interface TagSummary extends Tag {
 
 export interface InvoiceItemView extends InvoiceItem {
   partName: string | null;
+  partTags: Tag[];
+}
+
+export interface InvoiceProjectRef {
+  id: number;
+  name: string;
 }
 
 export interface InvoiceSummary extends Invoice {
   organizationName: string;
   itemCount: number;
   totalAmount: number;
+  projects: InvoiceProjectRef[];
 }
 
 export interface InvoiceDetailDTO {
@@ -263,12 +270,15 @@ export interface ProjectSummary extends Project {
   activePartUnits: number;
   totalCost: number;
   imageCount: number;
+  invoiceCount: number;
+  invoicesTotalCost: number;
 }
 
 export interface ProjectDetailDTO {
   project: ProjectSummary;
   parts: ProjectPartView[];
   images: ProjectImage[];
+  invoices: InvoiceSummary[];
 }
 
 export interface IdeaPartView extends IdeaPart {
@@ -364,6 +374,7 @@ export interface BackupDataPayload {
       image_path: string;
       caption: string;
     }>;
+    invoice_refs?: number[];
   }>;
   ideas: Array<{
     title: string;

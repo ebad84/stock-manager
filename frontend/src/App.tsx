@@ -68,10 +68,12 @@ export default function App() {
   const [tags, setTags] = useState<TagSummary[]>([]);
   const [orgs, setOrgs] = useState<OrganizationSummary[]>([]);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [allProjects, setAllProjects] = useState<ProjectSummary[]>([]);
   const [projectDetail, setProjectDetail] = useState<ProjectDetailDTO | null>(null);
   const [ideas, setIdeas] = useState<IdeaSummary[]>([]);
   const [ideaDetail, setIdeaDetail] = useState<IdeaDetailDTO | null>(null);
   const [invoices, setInvoices] = useState<InvoiceSummary[]>([]);
+  const [allInvoices, setAllInvoices] = useState<InvoiceSummary[]>([]);
   const [invoiceDetail, setInvoiceDetail] = useState<InvoiceDetailDTO | null>(null);
   const [backupLogs, setBackupLogs] = useState<BackupLog[]>([]);
 
@@ -99,14 +101,18 @@ export default function App() {
   }, []);
 
   const loadSharedRefs = useCallback(async () => {
-    const [t, o, ap] = await Promise.all([
+    const [t, o, ap, apr, ainv] = await Promise.all([
       api.listTags(),
       api.listOrganizations(),
       api.listParts(),
+      api.listProjects(),
+      api.listInvoices(),
     ]);
     setTags(t);
     setOrgs(o);
     setAllParts(ap);
+    setAllProjects(apr);
+    setAllInvoices(ainv);
   }, []);
 
   const refreshCurrentView = useCallback(async () => {
@@ -336,9 +342,11 @@ export default function App() {
         <ProjectDetailView
           detail={projectDetail}
           allParts={allParts}
+          allInvoices={allInvoices}
           orgs={orgs}
           onBack={() => setRoute({ section: 'projects' })}
           onOpenPart={(id) => setRoute({ section: 'parts', partId: id })}
+          onOpenInvoice={(id) => setRoute({ section: 'invoices', invoiceId: id })}
           onRefresh={refreshCurrentView}
           onDeleted={async () => setRoute({ section: 'projects' })}
           onToast={pushToast}
@@ -376,8 +384,11 @@ export default function App() {
           invoices={invoices}
           orgs={orgs}
           parts={allParts}
+          tags={tags}
+          projects={allProjects}
           loading={loading}
           onOpenInvoice={(id) => setRoute({ section: 'invoices', invoiceId: id })}
+          onOpenProject={(id) => setRoute({ section: 'projects', projectId: id })}
           onRefresh={refreshCurrentView}
           onToast={pushToast}
           createModalOpen={createInvoiceOpen}
@@ -390,8 +401,11 @@ export default function App() {
           detail={invoiceDetail}
           orgs={orgs}
           parts={allParts}
+          tags={tags}
+          projects={allProjects}
           onBack={() => setRoute({ section: 'invoices' })}
           onOpenPart={(id) => setRoute({ section: 'parts', partId: id })}
+          onOpenProject={(id) => setRoute({ section: 'projects', projectId: id })}
           onRefresh={refreshCurrentView}
           onDeleted={async () => setRoute({ section: 'invoices' })}
           onToast={pushToast}

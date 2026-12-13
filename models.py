@@ -16,6 +16,12 @@ part_tags = db.Table(
     db.Column("tag_id", db.Integer, db.ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True),
 )
 
+project_invoices = db.Table(
+    "project_invoices",
+    db.Column("project_id", db.Integer, db.ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True),
+    db.Column("invoice_id", db.Integer, db.ForeignKey("invoices.id", ondelete="CASCADE"), primary_key=True),
+)
+
 
 class Organization(db.Model):
     __tablename__ = "organizations"
@@ -149,6 +155,12 @@ class Project(db.Model):
 
     parts = db.relationship("ProjectPart", backref="project", cascade="all, delete-orphan", lazy=True)
     images = db.relationship("ProjectImage", backref="project", cascade="all, delete-orphan", lazy=True)
+    invoices = db.relationship(
+        "Invoice",
+        secondary=project_invoices,
+        lazy="subquery",
+        backref=db.backref("projects", lazy="subquery"),
+    )
 
 
 class ProjectPart(db.Model):
@@ -387,6 +399,7 @@ def tag_summary_dto(tag: Tag) -> Dict[str, Any]:
 
 def invoice_summary_dto(inv: Invoice) -> Dict[str, Any]:
     total_amount = sum(item.total_price for item in inv.items)
+    linked_projects = sorted(inv.projects, key=lambda p: p.id, reverse=True)
     return {
         "id": inv.id,
         "organizationId": inv.organization_id,
@@ -401,6 +414,7 @@ def invoice_summary_dto(inv: Invoice) -> Dict[str, Any]:
         "organizationName": inv.organization.name if inv.organization else "—",
         "itemCount": len(inv.items),
         "totalAmount": round(total_amount),
+        "projects": [{"id": pr.id, "name": pr.name, "status": pr.status} for pr in linked_projects],
     }
 
 
@@ -415,6 +429,7 @@ def invoice_detail_dto(inv: Invoice) -> Dict[str, Any]:
             "totalPrice": round(it.total_price),
             "notes": it.notes or "",
             "partName": it.part.name if it.part else None,
+            "partTags": [t.to_basic() for t in sorted(it.part.tags, key=lambda x: x.name)] if it.part else [],
         }
         for it in inv.items
     ]
@@ -425,6 +440,8 @@ def project_summary_dto(proj: Project) -> Dict[str, Any]:
     views = [project_part_view_dto(pp) for pp in proj.parts]
     active_units = sum(v["quantityActive"] for v in views)
     total_cost = sum(v["activeCost"] for v in views)
+    linked_invs = list(proj.invoices)
+    invoices_total_cost = sum(sum(it.total_price for it in inv.items) for inv in linked_invs)
     return {
         "id": proj.id,
         "name": proj.name,
@@ -437,14 +454,18 @@ def project_summary_dto(proj: Project) -> Dict[str, Any]:
         "activePartUnits": active_units,
         "totalCost": round(total_cost),
         "imageCount": len(proj.images),
+        "invoiceCount": len(linked_invs),
+        "invoicesTotalCost": round(invoices_total_cost),
     }
 
 
 def project_detail_dto(proj: Project) -> Dict[str, Any]:
+    linked_invs = sorted(proj.invoices, key=lambda i: i.id, reverse=True)
     return {
         "project": project_summary_dto(proj),
         "parts": [project_part_view_dto(pp) for pp in sorted(proj.parts, key=lambda x: x.id, reverse=True)],
         "images": [img.to_dto() for img in sorted(proj.images, key=lambda x: x.id, reverse=True)],
+        "invoices": [invoice_summary_dto(inv) for inv in linked_invs],
     }
 
 

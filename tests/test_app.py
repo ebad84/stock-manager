@@ -201,6 +201,84 @@ class TestFlaskApi(unittest.TestCase):
         del_att = self.client.delete(f"/api/parts/{part_id}/attachments/{att['id']}")
         self.assertEqual(del_att.status_code, 200)
 
+    def test_project_invoices_edit_and_item_tags(self):
+        orgs = self.client.get("/api/organizations").get_json()
+        tags = self.client.get("/api/tags").get_json()
+        parts = self.client.get("/api/parts").get_json()
+        projects = self.client.get("/api/projects").get_json()
+
+        org1, org2 = orgs[0], orgs[1]
+        part = parts[0]
+        proj = projects[0]
+
+        # Create invoice with project link and part tagIds
+        cr = self.client.post(
+            "/api/invoices",
+            json={
+                "organizationId": org1["id"],
+                "invoiceDate": "۱۴۰۵/۰۵/۱۲",
+                "notes": "فاکتور تست",
+                "projectIds": [proj["id"]],
+                "items": [
+                    {
+                        "partId": part["id"],
+                        "quantity": 2,
+                        "unitPrice": 200000,
+                        "tagIds": [tags[0]["id"], tags[1]["id"]],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(cr.status_code, 201)
+        inv_dto = cr.get_json()
+        inv_id = inv_dto["invoice"]["id"]
+        self.assertEqual(len(inv_dto["invoice"]["projects"]), 1)
+        self.assertEqual(len(inv_dto["items"][0]["partTags"]), 2)
+
+        # Edit invoice changing organization & tags
+        up = self.client.put(
+            f"/api/invoices/{inv_id}",
+            json={
+                "organizationId": org2["id"],
+                "invoiceDate": "۱۴۰۵/۰۵/۱۳",
+                "received": True,
+                "notes": "سازمان تغییر یافت",
+                "items": [
+                    {
+                        "partId": part["id"],
+                        "quantity": 2,
+                        "unitPrice": 210000,
+                        "tagIds": [tags[2]["id"]],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(up.status_code, 200)
+        edited = up.get_json()
+        self.assertEqual(edited["invoice"]["organizationId"], org2["id"])
+        self.assertEqual(edited["invoice"]["organizationName"], org2["name"])
+        self.assertEqual([t["id"] for t in edited["items"][0]["partTags"]], [tags[2]["id"]])
+
+        # Verify Purchase vendor synced to org2
+        part_detail = self.client.get(f"/api/parts/{part['id']}").get_json()
+        linked_pu = [p for p in part_detail["purchases"] if p["invoiceId"] == inv_id]
+        self.assertEqual(len(linked_pu), 1)
+        self.assertEqual(linked_pu[0]["organizationId"], org2["id"])
+        self.assertEqual(linked_pu[0]["vendor"], org2["name"])
+
+        # Detach & re-attach invoice on project
+        rm = self.client.delete(f"/api/projects/{proj['id']}/invoices/{inv_id}")
+        self.assertEqual(rm.status_code, 200)
+        self.assertEqual(rm.get_json()["project"]["invoiceCount"], 0)
+
+        st = self.client.put(
+            f"/api/projects/{proj['id']}/invoices",
+            json={"invoiceIds": [inv_id]},
+        )
+        self.assertEqual(st.status_code, 200)
+        self.assertEqual(st.get_json()["project"]["invoiceCount"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
+

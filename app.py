@@ -257,7 +257,8 @@ def _download_external_attachment(url: str, attachments_dir: Path) -> Dict[str, 
 def _sync_invoice_purchases(inv: Invoice) -> None:
     """Atomically sync Purchase records tied to an Invoice."""
     Purchase.query.filter_by(invoice_id=inv.id).delete()
-    org_name = inv.organization.name if inv.organization else ""
+    org = db.session.get(Organization, inv.organization_id) if inv.organization_id else None
+    org_name = org.name if org else (inv.organization.name if inv.organization else "")
     for item in inv.items:
         if item.part_id is not None:
             db.session.add(
@@ -275,6 +276,27 @@ def _sync_invoice_purchases(inv: Invoice) -> None:
                     created_at=jalali_today_str(),
                 )
             )
+
+
+def _apply_invoice_item_tags(raw_items: List[Dict[str, Any]]) -> None:
+    """Update part tags when tagIds is explicitly provided on an invoice item."""
+    for row in raw_items:
+        pid = row.get("partId")
+        raw_tags = row.get("tagIds")
+        if pid and isinstance(raw_tags, list):
+            part = db.session.get(Part, int(pid))
+            if not part:
+                continue
+            tag_ids = [int(t) for t in raw_tags if str(t).isdigit()]
+            part.tags = Tag.query.filter(Tag.id.in_(tag_ids)).all() if tag_ids else []
+
+
+def _sync_invoice_projects(inv: Invoice, raw_project_ids: Any) -> None:
+    """Replace the projects linked to an invoice when projectIds is provided."""
+    if not isinstance(raw_project_ids, list):
+        return
+    ids = [int(pid) for pid in raw_project_ids if str(pid).isdigit()]
+    inv.projects = Project.query.filter(Project.id.in_(ids)).all() if ids else []
 
 
 def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
@@ -829,7 +851,8 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
     def api_create_invoice():
         body = request.get_json(silent=True) or {}
         org_id = _parse_int(body.get("organizationId"), "سازمان", 1)
-        if not db.session.get(Organization, org_id):
+        org = db.session.get(Organization, org_id)
+        if not org:
             raise ApiError("سازمان انتخاب‌شده یافت نشد.", 404)
         raw_items = body.get("items") or []
         if not isinstance(raw_items, list) or len(raw_items) == 0:
@@ -843,7 +866,8 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
             rec_img = _save_base64_image(body["receiptImageDataUrl"], Path(app.config["UPLOADS_DIR"]))
 
         inv = Invoice(
-            organization_id=org_id,
+            organization_id=org.id,
+            organization=org,
             invoice_date=normalize_jalali_date(body.get("invoiceDate")) or jalali_today_str(),
             cost_date=normalize_jalali_date(body.get("costDate")),
             receipt_date=normalize_jalali_date(body.get("receiptDate")),
@@ -877,6 +901,10 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
             )
 
         db.session.flush()
+        db.session.expire(inv, ["items"])
+        _apply_invoice_item_tags(raw_items)
+        if "projectIds" in body:
+            _sync_invoice_projects(inv, body.get("projectIds"))
         _sync_invoice_purchases(inv)
         db.session.commit()
         return jsonify(invoice_detail_dto(inv)), 201
@@ -895,16 +923,66 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
             raise ApiError("فاکتور یافت نشد.", 404)
         body = request.get_json(silent=True) or {}
         org_id = _parse_int(body.get("organizationId"), "سازمان", 1)
+        org = db.session.get(Organization, org_id)
+        if not org:
+            raise ApiError("سازمان انتخاب‌شده یافت نشد.", 404)
         raw_items = body.get("items") or []
         if not isinstance(raw_items, list) or len(raw_items) == 0:
             raise ApiError("فاکتور باید حداقل یک ردیف داشته باشد.", 400)
 
-        inv.organization_id = org_id
+        parsed_rows: List[Dict[str, Any]] = []
+        for row in raw_items:
+            qty = _parse_int(row.get("quantity"), "تعداد", 1)
+            unit_p = _parse_float(row.get("unitPrice"), 0.0)
+            total_p = (
+                _parse_float(row.get("totalPrice"))
+                if row.get("totalPrice") is not None and str(row.get("totalPrice")).strip() != ""
+                else round(qty * unit_p)
+            )
+            pid = row.get("partId")
+            parsed_rows.append(
+                {
+                    "part_id": int(pid) if pid else None,
+                    "quantity": qty,
+                    "unit_price": unit_p,
+                    "total_price": total_p,
+                    "notes": str(row.get("notes") or "").strip(),
+                }
+            )
+
+        # Negative-stock guard before overwriting items
+        old_qty_by_part: Dict[int, int] = {}
+        for it in inv.items:
+            if it.part_id is not None:
+                old_qty_by_part[it.part_id] = old_qty_by_part.get(it.part_id, 0) + it.quantity
+        new_qty_by_part: Dict[int, int] = {}
+        for pr in parsed_rows:
+            if pr["part_id"] is not None:
+                new_qty_by_part[pr["part_id"]] = new_qty_by_part.get(pr["part_id"], 0) + pr["quantity"]
+        for pid, old_q in old_qty_by_part.items():
+            new_q = new_qty_by_part.get(pid, 0)
+            if new_q < old_q:
+                part = db.session.get(Part, pid)
+                if part:
+                    ps = part_summary_dto(part)
+                    if ps["quantityTotal"] - old_q + new_q < ps["quantityInUse"]:
+                        raise ApiError(
+                            f"با ویرایش این فاکتور، موجودی قطعه «{part.name}» کمتر از تعداد در حال استفاده می‌شود.",
+                            409,
+                        )
+
+        inv.organization_id = org.id
+        inv.organization = org
         inv.invoice_date = normalize_jalali_date(body.get("invoiceDate")) or inv.invoice_date
         inv.cost_date = normalize_jalali_date(body.get("costDate"))
         inv.receipt_date = normalize_jalali_date(body.get("receiptDate"))
         inv.received = bool(body.get("received", False))
         inv.notes = str(body.get("notes") or "").strip()
+
+        if body.get("removeInvoiceImage"):
+            inv.invoice_image_path = None
+        if body.get("removeReceiptImage"):
+            inv.receipt_image_path = None
 
         if isinstance(body.get("invoiceImageDataUrl"), str) and body["invoiceImageDataUrl"].strip():
             inv.invoice_image_path = _save_base64_image(
@@ -916,27 +994,23 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
             )
 
         InvoiceItem.query.filter_by(invoice_id=inv.id).delete()
-        for row in raw_items:
-            qty = _parse_int(row.get("quantity"), "تعداد", 1)
-            unit_p = _parse_float(row.get("unitPrice"), 0.0)
-            total_p = (
-                _parse_float(row.get("totalPrice"))
-                if row.get("totalPrice") is not None and str(row.get("totalPrice")).strip() != ""
-                else round(qty * unit_p)
-            )
-            pid = row.get("partId")
+        for pr in parsed_rows:
             db.session.add(
                 InvoiceItem(
                     invoice_id=inv.id,
-                    part_id=int(pid) if pid else None,
-                    quantity=qty,
-                    unit_price=unit_p,
-                    total_price=total_p,
-                    notes=str(row.get("notes") or "").strip(),
+                    part_id=pr["part_id"],
+                    quantity=pr["quantity"],
+                    unit_price=pr["unit_price"],
+                    total_price=pr["total_price"],
+                    notes=pr["notes"],
                 )
             )
 
         db.session.flush()
+        db.session.expire(inv, ["items"])
+        _apply_invoice_item_tags(raw_items)
+        if "projectIds" in body:
+            _sync_invoice_projects(inv, body.get("projectIds"))
         _sync_invoice_purchases(inv)
         db.session.commit()
         return jsonify(invoice_detail_dto(inv))
@@ -946,6 +1020,20 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
         inv = db.session.get(Invoice, invoice_id)
         if not inv:
             raise ApiError("فاکتور یافت نشد.", 404)
+        old_qty_by_part: Dict[int, int] = {}
+        for it in inv.items:
+            if it.part_id is not None:
+                old_qty_by_part[it.part_id] = old_qty_by_part.get(it.part_id, 0) + it.quantity
+        for pid, old_q in old_qty_by_part.items():
+            part = db.session.get(Part, pid)
+            if part:
+                ps = part_summary_dto(part)
+                if ps["quantityTotal"] - old_q < ps["quantityInUse"]:
+                    raise ApiError(
+                        f"با حذف این فاکتور، موجودی قطعه «{part.name}» کمتر از تعداد در حال استفاده می‌شود.",
+                        409,
+                    )
+        inv.projects = []
         Purchase.query.filter_by(invoice_id=inv.id).delete()
         db.session.delete(inv)
         db.session.commit()
@@ -1015,9 +1103,54 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
         proj = db.session.get(Project, project_id)
         if not proj:
             raise ApiError("پروژه یافت نشد.", 404)
+        proj.invoices = []
         db.session.delete(proj)
         db.session.commit()
         return jsonify({"ok": True})
+
+    @app.put("/api/projects/<int:project_id>/invoices")
+    def api_set_project_invoices(project_id: int):
+        proj = db.session.get(Project, project_id)
+        if not proj:
+            raise ApiError("پروژه یافت نشد.", 404)
+        body = request.get_json(silent=True) or {}
+        raw_ids = body.get("invoiceIds")
+        if not isinstance(raw_ids, list):
+            raise ApiError("فهرست شناسه فاکتورها نامعتبر است.", 400)
+        ids = [int(x) for x in raw_ids if str(x).isdigit()]
+        proj.invoices = Invoice.query.filter(Invoice.id.in_(ids)).all() if ids else []
+        db.session.commit()
+        return jsonify(project_detail_dto(proj))
+
+    @app.post("/api/projects/<int:project_id>/invoices")
+    def api_add_project_invoices(project_id: int):
+        proj = db.session.get(Project, project_id)
+        if not proj:
+            raise ApiError("پروژه یافت نشد.", 404)
+        body = request.get_json(silent=True) or {}
+        raw_ids = body.get("invoiceIds")
+        if raw_ids is None and body.get("invoiceId") is not None:
+            raw_ids = [body.get("invoiceId")]
+        if not isinstance(raw_ids, list) or len(raw_ids) == 0:
+            raise ApiError("حداقل یک فاکتور برای اختصاص انتخاب کنید.", 400)
+        ids = [int(x) for x in raw_ids if str(x).isdigit()]
+        invs = Invoice.query.filter(Invoice.id.in_(ids)).all() if ids else []
+        existing_ids = {inv.id for inv in proj.invoices}
+        for inv in invs:
+            if inv.id not in existing_ids:
+                proj.invoices.append(inv)
+                existing_ids.add(inv.id)
+        db.session.commit()
+        return jsonify(project_detail_dto(proj))
+
+    @app.delete("/api/projects/<int:project_id>/invoices/<int:invoice_id>")
+    def api_remove_project_invoice(project_id: int, invoice_id: int):
+        proj = db.session.get(Project, project_id)
+        if not proj:
+            raise ApiError("پروژه یافت نشد.", 404)
+        proj.invoices = [inv for inv in proj.invoices if inv.id != invoice_id]
+        db.session.commit()
+        return jsonify(project_detail_dto(proj))
 
     @app.post("/api/projects/<int:project_id>/parts")
     def api_add_project_part(project_id: int):

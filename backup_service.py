@@ -101,6 +101,7 @@ def build_export_payload(options: Dict[str, bool]) -> Dict[str, Any]:
                         for pp in pr.parts
                     ],
                     "images": [{"image_path": im.image_path, "caption": im.caption} for im in pr.images],
+                    "invoice_refs": [inv.id for inv in pr.invoices],
                 }
             )
 
@@ -260,6 +261,7 @@ def restore_backup_payload(
     Idea.query.delete()
     ProjectImage.query.delete()
     ProjectPart.query.delete()
+    db.session.execute(db.text("DELETE FROM project_invoices"))
     Project.query.delete()
     Purchase.query.delete()
     InvoiceItem.query.delete()
@@ -438,6 +440,10 @@ def restore_backup_payload(
                         created_at=jalali_today_str(),
                     )
                 )
+        for iref in pr_data.get("invoice_refs") or []:
+            inv_obj = inv_by_ref.get(iref)
+            if inv_obj and inv_obj not in proj.invoices:
+                proj.invoices.append(inv_obj)
 
     # 9. Ideas
     for id_data in data.get("ideas") or []:

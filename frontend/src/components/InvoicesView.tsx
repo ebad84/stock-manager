@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  Check,
   FileCode2,
   FileSpreadsheet,
   FileText,
+  FolderKanban,
+  Loader2,
   Pencil,
   Plus,
   Printer,
   Receipt,
+  Tag as TagIcon,
   Trash2,
   Upload,
   X,
@@ -26,8 +30,11 @@ import type {
   InvoiceSummary,
   OrganizationSummary,
   PartSummary,
+  ProjectSummary,
+  TagSummary,
 } from '../lib/types';
 import { ConfirmDialog } from './ConfirmDialog';
+import { InlineTagPicker } from './InlineTagPicker';
 import { InvoiceExtractorView } from './InvoiceExtractorView';
 import { JalaliDateInput } from './JalaliDateInput';
 import { PartImage } from './PartImage';
@@ -37,8 +44,11 @@ interface InvoicesViewProps {
   invoices: InvoiceSummary[];
   orgs: OrganizationSummary[];
   parts: PartSummary[];
+  tags: TagSummary[];
+  projects: ProjectSummary[];
   loading: boolean;
   onOpenInvoice: (id: number) => void;
+  onOpenProject: (id: number) => void;
   onRefresh: () => Promise<void>;
   onToast: (kind: 'success' | 'error', text: string) => void;
   createModalOpen: boolean;
@@ -49,16 +59,33 @@ export function InvoicesView({
   invoices,
   orgs,
   parts,
+  tags,
+  projects,
   loading,
   onOpenInvoice,
+  onOpenProject,
   onRefresh,
   onToast,
   createModalOpen,
   onCloseCreateModal,
 }: InvoicesViewProps) {
   const [activeTab, setActiveTab] = useState<'list' | 'extract'>('list');
+  const [editingDetail, setEditingDetail] = useState<InvoiceDetailDTO | null>(null);
+  const [loadingEditId, setLoadingEditId] = useState<number | null>(null);
   const [deleting, setDeleting] = useState<InvoiceSummary | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const handleOpenEdit = async (invoiceId: number) => {
+    setLoadingEditId(invoiceId);
+    try {
+      const detail = await api.getInvoiceDetail(invoiceId);
+      setEditingDetail(detail);
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'خطا در دریافت اطلاعات فاکتور');
+    } finally {
+      setLoadingEditId(null);
+    }
+  };
 
   const handleDelete = async () => {
     if (!deleting) return;
@@ -119,6 +146,8 @@ export function InvoicesView({
         <InvoiceExtractorView
           orgs={orgs}
           parts={parts}
+          tags={tags}
+          projects={projects}
           onRefreshRefs={onRefresh}
           onToast={onToast}
           onInvoiceSaved={async (saved) => {
@@ -164,8 +193,30 @@ export function InvoicesView({
                         #{toPersianDigits(inv.id)}
                       </button>
                     </td>
-                    <td className="py-3.5 px-4 font-medium text-slate-900 dark:text-white">
-                      {inv.organizationName}
+                    <td className="py-3.5 px-4">
+                      <div className="font-medium text-slate-900 dark:text-white">
+                        {inv.organizationName}
+                      </div>
+                      {inv.notes && (
+                        <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate max-w-xs">
+                          {inv.notes}
+                        </div>
+                      )}
+                      {inv.projects && inv.projects.length > 0 && (
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          {inv.projects.map((pr) => (
+                            <button
+                              key={pr.id}
+                              type="button"
+                              onClick={() => onOpenProject(pr.id)}
+                              className="inline-flex items-center gap-1 rounded-md border border-[#c8b89a] dark:border-[#4d3729] bg-[#ede5d4]/80 dark:bg-[#2e2219] px-1.5 py-0.5 text-[11px] font-medium text-[#5c3d28] dark:text-[#e5c199] hover:bg-[#e1d4bc] dark:hover:bg-[#3a2b20]"
+                            >
+                              <FolderKanban size={11} />
+                              <span>{pr.name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3.5 px-4 text-xs tabular-nums text-slate-600 dark:text-slate-300">
                       {inv.invoiceDate || '—'}
@@ -188,14 +239,31 @@ export function InvoicesView({
                       {formatMoney(inv.totalAmount)} ت
                     </td>
                     <td className="py-3.5 px-5 text-left">
-                      <button
-                        type="button"
-                        onClick={() => setDeleting(inv)}
-                        aria-label={`حذف فاکتور شماره ${inv.id}`}
-                        className="p-1.5 rounded-md text-slate-500 hover:text-rose-600"
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={loadingEditId === inv.id}
+                          onClick={() => void handleOpenEdit(inv.id)}
+                          aria-label={`ویرایش فاکتور شماره ${inv.id}`}
+                          title="ویرایش فاکتور"
+                          className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                        >
+                          {loadingEditId === inv.id ? (
+                            <Loader2 size={15} className="animate-spin" />
+                          ) : (
+                            <Pencil size={15} />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleting(inv)}
+                          aria-label={`حذف فاکتور شماره ${inv.id}`}
+                          title="حذف فاکتور"
+                          className="p-1.5 rounded-md text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -206,17 +274,29 @@ export function InvoicesView({
       </div>
       )}
 
-      {createModalOpen && (
+      {(createModalOpen || editingDetail !== null) && (
         <InvoiceFormModal
-          detail={null}
+          detail={editingDetail}
           orgs={orgs}
           parts={parts}
-          onClose={onCloseCreateModal}
+          tags={tags}
+          projects={projects}
+          onClose={() => {
+            setEditingDetail(null);
+            onCloseCreateModal();
+          }}
           onSaved={async (saved) => {
+            const wasEdit = editingDetail !== null;
+            setEditingDetail(null);
             onCloseCreateModal();
             await onRefresh();
-            onToast('success', `فاکتور #${toPersianDigits(saved.invoice.id)} ثبت و با موجودی انبار همگام شد.`);
-            onOpenInvoice(saved.invoice.id);
+            onToast(
+              'success',
+              wasEdit
+                ? `فاکتور #${toPersianDigits(saved.invoice.id)} به‌روزرسانی شد.`
+                : `فاکتور #${toPersianDigits(saved.invoice.id)} ثبت و با موجودی انبار همگام شد.`,
+            );
+            if (!wasEdit) onOpenInvoice(saved.invoice.id);
           }}
           onError={(msg) => onToast('error', msg)}
         />
@@ -243,8 +323,11 @@ interface InvoiceDetailViewProps {
   detail: InvoiceDetailDTO;
   orgs: OrganizationSummary[];
   parts: PartSummary[];
+  tags: TagSummary[];
+  projects: ProjectSummary[];
   onBack: () => void;
   onOpenPart: (id: number) => void;
+  onOpenProject: (id: number) => void;
   onRefresh: () => Promise<void>;
   onDeleted: () => Promise<void>;
   onToast: (kind: 'success' | 'error', text: string) => void;
@@ -254,8 +337,11 @@ export function InvoiceDetailView({
   detail,
   orgs,
   parts,
+  tags,
+  projects,
   onBack,
   onOpenPart,
+  onOpenProject,
   onRefresh,
   onDeleted,
   onToast,
@@ -402,6 +488,22 @@ export function InvoiceDetailView({
           {invoice.notes && (
             <p className="pt-2 text-sm text-slate-600 dark:text-slate-300">{invoice.notes}</p>
           )}
+          {invoice.projects && invoice.projects.length > 0 && (
+            <div className="pt-2 flex flex-wrap items-center gap-2">
+              <span className="text-xs text-slate-500 dark:text-slate-400">پروژه‌های متصل:</span>
+              {invoice.projects.map((pr) => (
+                <button
+                  key={pr.id}
+                  type="button"
+                  onClick={() => onOpenProject(pr.id)}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#c8b89a] dark:border-[#4d3729] bg-[#ede5d4]/80 dark:bg-[#2e2219] px-2 py-0.5 text-xs font-medium text-[#5c3d28] dark:text-[#e5c199] hover:bg-[#e1d4bc] dark:hover:bg-[#3a2b20]"
+                >
+                  <FolderKanban size={12} />
+                  <span>{pr.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="md:text-left flex flex-col justify-center">
@@ -433,13 +535,31 @@ export function InvoiceDetailView({
                 <tr key={it.id}>
                   <td className="py-3 px-5">
                     {it.partId ? (
-                      <button
-                        type="button"
-                        onClick={() => onOpenPart(it.partId!)}
-                        className="font-medium text-blue-700 dark:text-blue-400 hover:underline text-right"
-                      >
-                        {it.partName}
-                      </button>
+                      <div className="space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => onOpenPart(it.partId!)}
+                          className="font-medium text-blue-700 dark:text-blue-400 hover:underline text-right"
+                        >
+                          {it.partName}
+                        </button>
+                        {it.partTags && it.partTags.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {it.partTags.map((tag) => (
+                              <span
+                                key={tag.id}
+                                className="inline-flex items-center gap-1 rounded border border-[#c8b89a] dark:border-[#4d3729] bg-[#f4ede0] dark:bg-[#2a1f17] px-1.5 py-0.5 text-[10px] font-medium text-slate-700 dark:text-slate-200"
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full"
+                                  style={{ backgroundColor: tag.color }}
+                                />
+                                <span>{tag.name}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     ) : (
                       <span className="font-medium text-slate-700 dark:text-slate-200">
                         {it.notes || 'آیتم عمومی / قطعه حذف‌شده'}
@@ -502,6 +622,8 @@ export function InvoiceDetailView({
           detail={detail}
           orgs={orgs}
           parts={parts}
+          tags={tags}
+          projects={projects}
           onClose={() => setEditOpen(false)}
           onSaved={async () => {
             setEditOpen(false);
@@ -532,12 +654,15 @@ interface DraftRow {
   unitPrice: string;
   totalPrice: string;
   notes: string;
+  tagIds: number[];
 }
 
 function InvoiceFormModal({
   detail,
   orgs,
   parts,
+  tags,
+  projects,
   onClose,
   onSaved,
   onError,
@@ -545,6 +670,8 @@ function InvoiceFormModal({
   detail: InvoiceDetailDTO | null;
   orgs: OrganizationSummary[];
   parts: PartSummary[];
+  tags: TagSummary[];
+  projects: ProjectSummary[];
   onClose: () => void;
   onSaved: (inv: InvoiceDetailDTO) => Promise<void>;
   onError: (msg: string) => void;
@@ -557,20 +684,33 @@ function InvoiceFormModal({
   const [receiptDate, setReceiptDate] = useState(detail?.invoice.receiptDate ?? '');
   const [received, setReceived] = useState(detail?.invoice.received ?? false);
   const [notes, setNotes] = useState(detail?.invoice.notes ?? '');
+  const [selectedProjectIds, setSelectedProjectIds] = useState<number[]>(
+    () => detail?.invoice.projects?.map((p) => p.id) ?? [],
+  );
   const [invoiceImageDataUrl, setInvoiceImageDataUrl] = useState('');
   const [receiptImageDataUrl, setReceiptImageDataUrl] = useState('');
+  const [removeInvoiceImage, setRemoveInvoiceImage] = useState(false);
+  const [removeReceiptImage, setRemoveReceiptImage] = useState(false);
   const [nextUid, setNextUid] = useState(100);
   const [rows, setRows] = useState<DraftRow[]>(() =>
     detail && detail.items.length > 0
-      ? detail.items.map((it, idx) => ({
-          uid: idx + 1,
-          partId: it.partId ? String(it.partId) : '',
-          quantity: String(it.quantity),
-          unitPrice: String(it.unitPrice),
-          totalPrice: String(it.totalPrice),
-          notes: it.notes,
-        }))
-      : [{ uid: 1, partId: '', quantity: '1', unitPrice: '', totalPrice: '', notes: '' }],
+      ? detail.items.map((it, idx) => {
+          const matchedPart = it.partId ? parts.find((p) => p.id === it.partId) : undefined;
+          const initialTagIds =
+            it.partTags && it.partTags.length > 0
+              ? it.partTags.map((t) => t.id)
+              : matchedPart?.tagIds ?? [];
+          return {
+            uid: idx + 1,
+            partId: it.partId ? String(it.partId) : '',
+            quantity: String(it.quantity),
+            unitPrice: String(it.unitPrice),
+            totalPrice: String(it.totalPrice),
+            notes: it.notes,
+            tagIds: [...initialTagIds],
+          };
+        })
+      : [{ uid: 1, partId: '', quantity: '1', unitPrice: '', totalPrice: '', notes: '', tagIds: [] }],
   );
   const [saving, setSaving] = useState(false);
 
@@ -585,7 +725,7 @@ function InvoiceFormModal({
   const addRow = () => {
     setRows((prev) => [
       ...prev,
-      { uid: nextUid, partId: '', quantity: '1', unitPrice: '', totalPrice: '', notes: '' },
+      { uid: nextUid, partId: '', quantity: '1', unitPrice: '', totalPrice: '', notes: '', tagIds: [] },
     ]);
     setNextUid((u) => u + 1);
   };
@@ -599,6 +739,10 @@ function InvoiceFormModal({
       prev.map((r) => {
         if (r.uid !== uid) return r;
         const next = { ...r, ...patch };
+        if ('partId' in patch && patch.partId !== undefined) {
+          const chosen = patch.partId ? parts.find((p) => String(p.id) === patch.partId) : undefined;
+          next.tagIds = chosen ? [...chosen.tagIds] : [];
+        }
         if (recalc) {
           const q = Number(next.quantity) || 0;
           const u = Number(next.unitPrice) || 0;
@@ -608,6 +752,29 @@ function InvoiceFormModal({
       }),
     );
   };
+
+  const applyBulkTagToLinkedRows = (tagId: number) => {
+    setRows((prev) => {
+      const linkedRows = prev.filter((r) => r.partId !== '');
+      if (linkedRows.length === 0) return prev;
+      const allHave = linkedRows.every((r) => r.tagIds.includes(tagId));
+      return prev.map((r) => {
+        if (!r.partId) return r;
+        if (allHave) {
+          return { ...r, tagIds: r.tagIds.filter((id) => id !== tagId) };
+        }
+        return r.tagIds.includes(tagId) ? r : { ...r, tagIds: [...r.tagIds, tagId] };
+      });
+    });
+  };
+
+  const toggleProject = (projectId: number) => {
+    setSelectedProjectIds((prev) =>
+      prev.includes(projectId) ? prev.filter((id) => id !== projectId) : [...prev, projectId],
+    );
+  };
+
+  const hasAnyLinkedPart = rows.some((r) => r.partId !== '');
 
   const grandTotal = rows.reduce((sum, r) => {
     const t = r.totalPrice.trim()
@@ -631,14 +798,18 @@ function InvoiceFormModal({
         receiptDate,
         received,
         notes,
+        projectIds: selectedProjectIds,
         ...(invoiceImageDataUrl ? { invoiceImageDataUrl } : {}),
         ...(receiptImageDataUrl ? { receiptImageDataUrl } : {}),
+        ...(removeInvoiceImage ? { removeInvoiceImage: true } : {}),
+        ...(removeReceiptImage ? { removeReceiptImage: true } : {}),
         items: rows.map((r) => ({
           partId: r.partId ? Number(r.partId) : null,
           quantity: Number(r.quantity) || 1,
           unitPrice: Number(r.unitPrice) || 0,
           totalPrice: r.totalPrice.trim() ? Number(r.totalPrice) : null,
           notes: r.notes,
+          ...(r.partId ? { tagIds: r.tagIds } : {}),
         })),
       };
       const saved = detail
@@ -651,6 +822,9 @@ function InvoiceFormModal({
       setSaving(false);
     }
   };
+
+  const hasExistingInvImg = Boolean(detail?.invoice.invoiceImagePath && !removeInvoiceImage);
+  const hasExistingRcptImg = Boolean(detail?.invoice.receiptImagePath && !removeReceiptImage);
 
   return (
     <div
@@ -718,38 +892,105 @@ function InvoiceFormModal({
             </label>
           </div>
 
-          <div className="flex flex-wrap gap-3">
+          {projects.length > 0 && (
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                پروژه‌های مرتبط با این فاکتور (اختیاری)
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {projects.map((pr) => {
+                  const active = selectedProjectIds.includes(pr.id);
+                  return (
+                    <button
+                      key={pr.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleProject(pr.id)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${
+                        active
+                          ? 'border-[#8b5e3c] dark:border-[#d9a773] bg-[#ede5d4] dark:bg-[#3a2b20] text-[#5c3d28] dark:text-[#f0cda5]'
+                          : 'border-[#d8ccb8] dark:border-[#4d3729] bg-[#faf7f2] dark:bg-[#1e150f] text-slate-600 dark:text-slate-300 hover:bg-[#f1e8d8] dark:hover:bg-[#2e2219]'
+                      }`}
+                    >
+                      <FolderKanban size={12} />
+                      <span>{pr.name}</span>
+                      {active && <Check size={12} />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3">
             <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
               <Upload size={14} />
-              <span>{invoiceImageDataUrl ? 'تصویر فاکتور انتخاب شد' : 'آپلود تصویر فاکتور'}</span>
+              <span>
+                {invoiceImageDataUrl
+                  ? 'تصویر جدید فاکتور انتخاب شد'
+                  : hasExistingInvImg
+                    ? 'تغییر تصویر فاکتور'
+                    : 'آپلود تصویر فاکتور'}
+              </span>
               <input
                 type="file"
                 accept="image/*"
                 className="sr-only"
                 onChange={async (e) => {
                   const f = e.target.files?.[0];
-                  if (f) setInvoiceImageDataUrl(await fileToDataUrl(f));
+                  if (f) {
+                    setInvoiceImageDataUrl(await fileToDataUrl(f));
+                    setRemoveInvoiceImage(false);
+                  }
                 }}
               />
             </label>
+            {hasExistingInvImg && !invoiceImageDataUrl && (
+              <button
+                type="button"
+                onClick={() => setRemoveInvoiceImage(true)}
+                className="text-xs text-rose-700 dark:text-rose-400 hover:underline"
+              >
+                حذف تصویر فاکتور
+              </button>
+            )}
+
             <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
               <Upload size={14} />
-              <span>{receiptImageDataUrl ? 'تصویر رسید انتخاب شد' : 'آپلود تصویر رسید'}</span>
+              <span>
+                {receiptImageDataUrl
+                  ? 'تصویر جدید رسید انتخاب شد'
+                  : hasExistingRcptImg
+                    ? 'تغییر تصویر رسید'
+                    : 'آپلود تصویر رسید'}
+              </span>
               <input
                 type="file"
                 accept="image/*"
                 className="sr-only"
                 onChange={async (e) => {
                   const f = e.target.files?.[0];
-                  if (f) setReceiptImageDataUrl(await fileToDataUrl(f));
+                  if (f) {
+                    setReceiptImageDataUrl(await fileToDataUrl(f));
+                    setRemoveReceiptImage(false);
+                  }
                 }}
               />
             </label>
+            {hasExistingRcptImg && !receiptImageDataUrl && (
+              <button
+                type="button"
+                onClick={() => setRemoveReceiptImage(true)}
+                className="text-xs text-rose-700 dark:text-rose-400 hover:underline"
+              >
+                حذف تصویر رسید
+              </button>
+            )}
           </div>
 
           {/* Dynamic Items */}
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">اقلام فاکتور</h3>
               <button
                 type="button"
@@ -761,80 +1002,125 @@ function InvoiceFormModal({
               </button>
             </div>
 
+            {tags.length > 0 && hasAnyLinkedPart && (
+              <div className="rounded-lg border border-[#d8ccb8] dark:border-[#4d3729] bg-[#f4ede0]/70 dark:bg-[#2a1f17]/70 px-3 py-2 flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 ml-1">
+                  <TagIcon size={12} className="text-[#8b5e3c] dark:text-[#d9a773]" />
+                  <span>اعمال تگ به همه قطعات فاکتور:</span>
+                </span>
+                {tags.map((tag) => {
+                  const linked = rows.filter((r) => r.partId !== '');
+                  const allHave = linked.length > 0 && linked.every((r) => r.tagIds.includes(tag.id));
+                  return (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      aria-pressed={allHave}
+                      onClick={() => applyBulkTagToLinkedRows(tag.id)}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        allHave
+                          ? 'border-[#8b5e3c] dark:border-[#d9a773] bg-[#ede5d4] dark:bg-[#3a2b20] text-slate-900 dark:text-white'
+                          : 'border-[#d8ccb8] dark:border-[#3e2c20] bg-[#faf7f2] dark:bg-[#241a13] text-slate-600 dark:text-slate-300 hover:bg-[#ede5d4]/80'
+                      }`}
+                    >
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: tag.color }} />
+                      <span>{tag.name}</span>
+                      {allHave && <Check size={10} />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="space-y-2.5">
               {rows.map((row, idx) => (
                 <div
                   key={row.uid}
-                  className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end p-3 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800"
+                  className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 space-y-2.5"
                 >
-                  <div className="sm:col-span-4">
-                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                      قطعه (ردیف {toPersianDigits(idx + 1)})
-                    </label>
-                    <select
-                      aria-label={`قطعه ردیف ${idx + 1}`}
-                      value={row.partId}
-                      onChange={(e) => updateRow(row.uid, { partId: e.target.value })}
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-2.5 py-1.5 text-sm"
-                    >
-                      <option value="">— انتخاب قطعه (اختیاری) —</option>
-                      {parts.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                    <div className="sm:col-span-4">
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                        قطعه (ردیف {toPersianDigits(idx + 1)})
+                      </label>
+                      <select
+                        aria-label={`قطعه ردیف ${idx + 1}`}
+                        value={row.partId}
+                        onChange={(e) => updateRow(row.uid, { partId: e.target.value })}
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-2.5 py-1.5 text-sm"
+                      >
+                        <option value="">— انتخاب قطعه (اختیاری) —</option>
+                        {parts.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">تعداد</label>
+                      <input
+                        type="number"
+                        min="1"
+                        aria-label={`تعداد ردیف ${idx + 1}`}
+                        value={row.quantity}
+                        onChange={(e) => updateRow(row.uid, { quantity: e.target.value }, true)}
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-2.5 py-1.5 text-sm font-mono tabular-nums"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">قیمت واحد</label>
+                      <PriceInput
+                        aria-label={`قیمت واحد ردیف ${idx + 1}`}
+                        value={row.unitPrice}
+                        onChange={(raw) => updateRow(row.uid, { unitPrice: raw }, true)}
+                        placeholder="۰"
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-2.5 py-1.5 text-sm font-mono tabular-nums"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">قیمت کل</label>
+                      <PriceInput
+                        aria-label={`قیمت کل ردیف ${idx + 1}`}
+                        value={row.totalPrice}
+                        onChange={(raw) => updateRow(row.uid, { totalPrice: raw })}
+                        placeholder="۰"
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-2.5 py-1.5 text-sm font-mono tabular-nums"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        aria-label={`یادداشت ردیف ${idx + 1}`}
+                        value={row.notes}
+                        onChange={(e) => updateRow(row.uid, { notes: e.target.value })}
+                        placeholder="یادداشت"
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-2.5 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={rows.length <= 1}
+                        onClick={() => removeRow(row.uid)}
+                        aria-label={`حذف ردیف ${idx + 1}`}
+                        className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 disabled:opacity-30 shrink-0"
+                      >
+                        <X size={15} />
+                      </button>
+                    </div>
                   </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-medium text-slate-500 mb-1">تعداد</label>
-                    <input
-                      type="number"
-                      min="1"
-                      aria-label={`تعداد ردیف ${idx + 1}`}
-                      value={row.quantity}
-                      onChange={(e) => updateRow(row.uid, { quantity: e.target.value }, true)}
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-2.5 py-1.5 text-sm font-mono tabular-nums"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-medium text-slate-500 mb-1">قیمت واحد</label>
-                    <PriceInput
-                      aria-label={`قیمت واحد ردیف ${idx + 1}`}
-                      value={row.unitPrice}
-                      onChange={(raw) => updateRow(row.uid, { unitPrice: raw }, true)}
-                      placeholder="۰"
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-2.5 py-1.5 text-sm font-mono tabular-nums"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-medium text-slate-500 mb-1">قیمت کل</label>
-                    <PriceInput
-                      aria-label={`قیمت کل ردیف ${idx + 1}`}
-                      value={row.totalPrice}
-                      onChange={(raw) => updateRow(row.uid, { totalPrice: raw })}
-                      placeholder="۰"
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-2.5 py-1.5 text-sm font-mono tabular-nums"
-                    />
-                  </div>
-                  <div className="sm:col-span-2 flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      aria-label={`یادداشت ردیف ${idx + 1}`}
-                      value={row.notes}
-                      onChange={(e) => updateRow(row.uid, { notes: e.target.value })}
-                      placeholder="یادداشت"
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-2.5 py-1.5 text-xs"
-                    />
-                    <button
-                      type="button"
-                      disabled={rows.length <= 1}
-                      onClick={() => removeRow(row.uid)}
-                      aria-label={`حذف ردیف ${idx + 1}`}
-                      className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 disabled:opacity-30 shrink-0"
-                    >
-                      <X size={15} />
-                    </button>
-                  </div>
+
+                  {row.partId && tags.length > 0 && (
+                    <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800/80">
+                      <InlineTagPicker
+                        tags={tags}
+                        selectedIds={row.tagIds}
+                        onChange={(nextIds) => updateRow(row.uid, { tagIds: nextIds })}
+                        disabled={saving}
+                        compact
+                        label={`انتخاب تگ‌های قطعه ردیف ${idx + 1}`}
+                      />
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
