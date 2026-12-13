@@ -33,15 +33,11 @@ python3 -m venv "${APP_DIR}/.venv"
 "${APP_DIR}/.venv/bin/pip" install -r "${APP_DIR}/requirements.txt"
 
 if [[ ! -f "${APP_DIR}/frontend/dist/index.html" ]]; then
-  echo "==> ۴. بیلد رابط کاربری (frontend/dist)..."
-  if ! command -v npm >/dev/null 2>&1; then
-    echo "خطا: برای بیلد یک‌باره رابط کاربری، Node.js/npm باید نصب باشد." >&2
-    exit 1
-  fi
-  (cd "${APP_DIR}/frontend" && npm install --no-audit --no-fund && npm run build)
+  echo "خطا: پوشه بیلدشده frontend/dist یافت نشد. مخزن را به‌صورت کامل کلون کنید." >&2
+  exit 1
 fi
 
-echo "==> ۵. ساخت فایل تنظیمات .env در صورت نبودن..."
+echo "==> ۴. ساخت فایل تنظیمات .env در صورت نبودن..."
 if [[ ! -f "${APP_DIR}/.env" ]]; then
   SECRET=$("${APP_DIR}/.venv/bin/python" -c "import secrets; print(secrets.token_hex(32))")
   cat > "${APP_DIR}/.env" <<EOF

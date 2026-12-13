@@ -8,14 +8,6 @@ if not exist ".venv\Scripts\python.exe" (
   .venv\Scripts\pip.exe install -r requirements.txt
 )
 
-if not exist "frontend\dist\index.html" (
-  echo Building frontend UI...
-  pushd frontend
-  call npm install --no-audit --no-fund
-  call npm run build
-  popd
-)
-
 if not exist ".env" (
   copy ".env.example" ".env" >nul
 )

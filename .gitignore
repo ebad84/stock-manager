@@ -15,9 +15,8 @@ backups/
 *.zip
 .env
 
-# Frontend build & dependencies
+# Frontend dependencies (pre-built frontend/dist/ is committed so Node.js is not required)
 frontend/node_modules/
-frontend/dist/
 
 # Logs & temp
 *.log
