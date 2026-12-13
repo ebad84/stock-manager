@@ -23,7 +23,15 @@ fi
 echo "==> ۲. آماده‌سازی مسیر نصب (${APP_DIR})..."
 mkdir -p "${APP_DIR}"
 if [[ "${SRC_DIR}" != "${APP_DIR}" ]]; then
-  cp -r "${SRC_DIR}/." "${APP_DIR}/"
+  tar -C "${SRC_DIR}" \
+    --exclude='.git' \
+    --exclude='.venv' \
+    --exclude='venv' \
+    --exclude='.env' \
+    --exclude='data' \
+    --exclude='__pycache__' \
+    --exclude='*.pyc' \
+    -cf - . | tar -C "${APP_DIR}" -xf -
 fi
 mkdir -p "${APP_DIR}/data/uploads/attachments" "${APP_DIR}/data/backups"
 
@@ -41,19 +49,19 @@ echo "==> ۴. ساخت فایل تنظیمات .env در صورت نبودن..."
 if [[ ! -f "${APP_DIR}/.env" ]]; then
   SECRET=$("${APP_DIR}/.venv/bin/python" -c "import secrets; print(secrets.token_hex(32))")
   cat > "${APP_DIR}/.env" <<EOF
-SECRET_KEY="${SECRET}"
-PORT="5000"
-DATA_DIR="${APP_DIR}/data"
-SEED_DEMO_DATA="1"
-PLAYWRIGHT_FALLBACK="0"
-FLASK_DEBUG="0"
+SECRET_KEY=${SECRET}
+PORT=5000
+DATA_DIR=${APP_DIR}/data
+SEED_DEMO_DATA=1
+PLAYWRIGHT_FALLBACK=0
+FLASK_DEBUG=0
 EOF
   chmod 600 "${APP_DIR}/.env"
 fi
 
 chown -R "${SERVICE_USER}:${SERVICE_USER}" "${APP_DIR}"
 
-echo "==> ۶. نصب و فعال‌سازی سرویس systemd..."
+echo "==> ۵. نصب و فعال‌سازی سرویس systemd..."
 sed \
   -e "s|/opt/stock-manager|${APP_DIR}|g" \
   -e "s|User=stockmgr|User=${SERVICE_USER}|g" \
@@ -61,7 +69,8 @@ sed \
   "${APP_DIR}/deploy/stock-manager.service" > "/etc/systemd/system/${SERVICE_NAME}.service"
 
 systemctl daemon-reload
-systemctl enable --now "${SERVICE_NAME}"
+systemctl enable "${SERVICE_NAME}"
+systemctl restart "${SERVICE_NAME}"
 
 echo ""
 echo "نصب با موفقیت انجام شد! سرویس ${SERVICE_NAME} هم‌اکنون فعال است."
