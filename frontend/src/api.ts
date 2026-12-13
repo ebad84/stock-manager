@@ -1,6 +1,7 @@
 import type {
   BackupLog,
   DashboardDTO,
+  ExtractedInvoiceDTO,
   ExtractedProductDTO,
   IdeaDetailDTO,
   IdeaStatus,
@@ -149,6 +150,11 @@ export const api = {
     request<{ ok: true }>(`/api/organizations/${id}`, { method: 'DELETE' }),
 
   // Invoices
+  extractInvoiceHtml: (html: string, filename?: string) =>
+    request<ExtractedInvoiceDTO>('/api/invoices/extract', {
+      method: 'POST',
+      body: JSON.stringify({ html, filename }),
+    }),
   listInvoices: () => request<InvoiceSummary[]>('/api/invoices'),
   getInvoiceDetail: (id: number) => request<InvoiceDetailDTO>(`/api/invoices/${id}`),
   createInvoice: (payload: {

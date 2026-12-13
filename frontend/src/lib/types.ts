@@ -189,6 +189,48 @@ export interface ExtractedProductDTO {
   warning?: string;
 }
 
+export type InvoiceCurrency = 'IRR' | 'IRT';
+
+export interface ExtractedInvoiceItem {
+  index: number;
+  name: string;
+  sku: string;
+  partNumber: string;
+  description: string;
+  productUrl: string;
+  quantity: number;
+  unitPriceOriginal: number;
+  totalPriceOriginal: number;
+  unitPriceToman: number;
+  totalPriceToman: number;
+}
+
+export interface ExtractedInvoiceDTO {
+  storeKey: 'lion' | 'caferobot' | 'eca' | 'generic';
+  storeName: string;
+  sourceUrl: string;
+  invoiceNumber: string;
+  orderNumber: string;
+  orderDate: string;
+  status: string;
+  originalCurrency: InvoiceCurrency;
+  currencyLabel: string;
+  items: ExtractedInvoiceItem[];
+  subtotalOriginal: number;
+  shippingCostOriginal: number;
+  discountOriginal: number;
+  grandTotalOriginal: number;
+  subtotalToman: number;
+  shippingCostToman: number;
+  discountToman: number;
+  grandTotalToman: number;
+  shippingMethod: string;
+  trackingCode: string;
+  paymentMethod: string;
+  customerNotes: string;
+  warnings: string[];
+}
+
 export interface OrganizationSummary extends Organization {
   purchaseCount: number;
   totalQuantity: number;

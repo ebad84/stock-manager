@@ -1,6 +1,25 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
+import {
+  ArrowRight,
+  FileCode2,
+  FileSpreadsheet,
+  FileText,
+  Pencil,
+  Plus,
+  Printer,
+  Receipt,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { api, fileToDataUrl } from '../api';
+import {
+  buildInvoiceCsv,
+  buildPrintableInvoiceHtml,
+  printHtmlDocument,
+  triggerTextDownload,
+  type PrintableInvoiceData,
+} from '../lib/invoiceExport';
 import { formatMoney, jalaliTodayStr, toPersianDigits } from '../lib/jalali';
 import type {
   InvoiceDetailDTO,
@@ -9,6 +28,7 @@ import type {
   PartSummary,
 } from '../lib/types';
 import { ConfirmDialog } from './ConfirmDialog';
+import { InvoiceExtractorView } from './InvoiceExtractorView';
 import { JalaliDateInput } from './JalaliDateInput';
 import { PartImage } from './PartImage';
 import { PriceInput } from './PriceInput';
@@ -36,6 +56,7 @@ export function InvoicesView({
   createModalOpen,
   onCloseCreateModal,
 }: InvoicesViewProps) {
+  const [activeTab, setActiveTab] = useState<'list' | 'extract'>('list');
   const [deleting, setDeleting] = useState<InvoiceSummary | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -56,6 +77,57 @@ export function InvoicesView({
 
   return (
     <div className="space-y-5">
+      {/* Sub-navigation bar: Invoices List vs HTML Invoice Extractor */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="بخش‌های فاکتور"
+          className="inline-flex rounded-xl border border-[#c8b89a] dark:border-[#4d3729] bg-[#ede5d4]/70 dark:bg-[#2e2219] p-1 gap-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'list'}
+            onClick={() => setActiveTab('list')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors ${
+              activeTab === 'list'
+                ? 'bg-[#faf7f2] dark:bg-[#241a13] text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Receipt size={15} />
+            <span>فهرست فاکتورها ({toPersianDigits(invoices.length)})</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'extract'}
+            onClick={() => setActiveTab('extract')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors ${
+              activeTab === 'extract'
+                ? 'bg-[#faf7f2] dark:bg-[#241a13] text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <FileCode2 size={15} />
+            <span>استخراج فاکتور از HTML</span>
+          </button>
+        </div>
+      </div>
+
+      {activeTab === 'extract' ? (
+        <InvoiceExtractorView
+          orgs={orgs}
+          parts={parts}
+          onRefreshRefs={onRefresh}
+          onToast={onToast}
+          onInvoiceSaved={async (saved) => {
+            setActiveTab('list');
+            await onRefresh();
+            onOpenInvoice(saved.invoice.id);
+          }}
+        />
+      ) : (
       <div className="rounded-xl border border-[#c8b89a] dark:border-[#4d3729] bg-[#faf7f2] dark:bg-[#241a13] overflow-hidden">
         {loading ? (
           <div className="p-8 text-center text-sm text-slate-500">در حال بارگذاری…</div>
@@ -132,6 +204,7 @@ export function InvoicesView({
           </div>
         )}
       </div>
+      )}
 
       {createModalOpen && (
         <InvoiceFormModal
@@ -206,6 +279,25 @@ export function InvoiceDetailView({
     }
   };
 
+  const buildDetailPrintable = (): PrintableInvoiceData => ({
+    title: `فاکتور #${toPersianDigits(invoice.id)} — ${invoice.organizationName}`,
+    storeName: invoice.organizationName,
+    invoiceNumber: String(invoice.id),
+    invoiceDate: invoice.invoiceDate,
+    status: invoice.received ? 'دریافت‌شده' : 'در انتظار دریافت',
+    currencyUnit: 'تومان',
+    notes: invoice.notes,
+    items: items.map((it) => ({
+      name: it.partName || it.notes || 'آیتم عمومی',
+      quantity: it.quantity,
+      unitPrice: it.unitPrice,
+      totalPrice: it.totalPrice,
+      notes: it.partName ? it.notes : '',
+    })),
+    subtotal: invoice.totalAmount,
+    grandTotal: invoice.totalAmount,
+  });
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -218,7 +310,45 @@ export function InvoiceDetailView({
           <span>بازگشت به فهرست فاکتورها</span>
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => printHtmlDocument(buildPrintableInvoiceHtml(buildDetailPrintable()))}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#c8b89a] dark:border-[#4d3729] bg-[#ede5d4]/80 dark:bg-[#2e2219] text-slate-800 dark:text-slate-100 hover:bg-[#e1d4bc] dark:hover:bg-[#3a2b20] whitespace-nowrap"
+          >
+            <Printer size={14} />
+            <span>چاپ / PDF</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              triggerTextDownload(
+                buildPrintableInvoiceHtml(buildDetailPrintable()),
+                `invoice-${invoice.id}.html`,
+                'text/html;charset=utf-8',
+              );
+              onToast('success', 'فایل HTML فاکتور دانلود شد.');
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#c8b89a] dark:border-[#4d3729] bg-[#faf7f2] dark:bg-[#241a13] text-slate-700 dark:text-slate-200 hover:bg-[#ede5d4] dark:hover:bg-[#2e2219] whitespace-nowrap"
+          >
+            <FileText size={14} />
+            <span>خروجی HTML</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              triggerTextDownload(
+                buildInvoiceCsv(buildDetailPrintable()),
+                `invoice-${invoice.id}.csv`,
+                'text/csv;charset=utf-8',
+              );
+              onToast('success', 'فایل اکسل (CSV) فاکتور دانلود شد.');
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#c8b89a] dark:border-[#4d3729] bg-[#faf7f2] dark:bg-[#241a13] text-slate-700 dark:text-slate-200 hover:bg-[#ede5d4] dark:hover:bg-[#2e2219] whitespace-nowrap"
+          >
+            <FileSpreadsheet size={14} />
+            <span>CSV</span>
+          </button>
           <button
             type="button"
             onClick={() => setEditOpen(true)}
@@ -306,12 +436,14 @@ export function InvoiceDetailView({
                       <button
                         type="button"
                         onClick={() => onOpenPart(it.partId!)}
-                        className="font-medium text-blue-700 dark:text-blue-400 hover:underline"
+                        className="font-medium text-blue-700 dark:text-blue-400 hover:underline text-right"
                       >
                         {it.partName}
                       </button>
                     ) : (
-                      <span className="text-slate-500">آیتم عمومی / قطعه حذف‌شده</span>
+                      <span className="font-medium text-slate-700 dark:text-slate-200">
+                        {it.notes || 'آیتم عمومی / قطعه حذف‌شده'}
+                      </span>
                     )}
                   </td>
                   <td className="py-3 px-4 text-left tabular-nums font-medium">
@@ -324,7 +456,7 @@ export function InvoiceDetailView({
                     {formatMoney(it.totalPrice)}
                   </td>
                   <td className="py-3 px-5 text-xs text-slate-500 dark:text-slate-400">
-                    {it.notes || '—'}
+                    {it.partId ? it.notes || '—' : '—'}
                   </td>
                 </tr>
               ))}

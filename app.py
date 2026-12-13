@@ -56,6 +56,7 @@ from models import (
     seed_initial_data,
     tag_summary_dto,
 )
+from invoice_parser import parse_invoice_html
 from scraper import fetch_product_html, parse_product_html
 from security import (
     ALLOWED_ATTACHMENT_EXTS,
@@ -800,6 +801,25 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
     # -----------------------------------------------------------------------
     # Invoices
     # -----------------------------------------------------------------------
+    @app.post("/api/invoices/extract")
+    def api_extract_invoice():
+        html_text = ""
+        if "file" in request.files:
+            uploaded = request.files["file"]
+            raw_bytes = uploaded.read(5 * 1024 * 1024 + 1)
+            if len(raw_bytes) > 5 * 1024 * 1024:
+                raise ApiError("حجم فایل HTML نباید بیشتر از ۵ مگابایت باشد.", 413)
+            html_text = raw_bytes.decode("utf-8", errors="ignore")
+        else:
+            body = request.get_json(silent=True) or {}
+            html_text = str(body.get("html") or "")
+            if len(html_text.encode("utf-8", errors="ignore")) > 5 * 1024 * 1024:
+                raise ApiError("حجم فایل HTML نباید بیشتر از ۵ مگابایت باشد.", 413)
+
+        if not html_text.strip():
+            raise ApiError("محتوای فایل HTML ارسال نشده است.", 400)
+        return jsonify(parse_invoice_html(html_text))
+
     @app.get("/api/invoices")
     def api_list_invoices():
         invs = Invoice.query.order_by(Invoice.id.desc()).all()
