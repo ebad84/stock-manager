@@ -9,6 +9,10 @@ import {
   FileJson,
   FileSpreadsheet,
   FileText,
+  Globe,
+  Loader2,
+  PackageCheck,
+  PackagePlus,
   Plus,
   Printer,
   RotateCcw,
@@ -24,6 +28,12 @@ import {
   triggerTextDownload,
   type PrintableInvoiceData,
 } from '../lib/invoiceExport';
+import {
+  buildNewPartDedupKey,
+  matchExtractedItemToPart,
+  normalizePersianText,
+  type PartMatchReason,
+} from '../lib/invoiceMatcher';
 import { formatMoney, jalaliTodayStr, toPersianDigits } from '../lib/jalali';
 import type {
   ExtractedInvoiceDTO,
@@ -56,34 +66,29 @@ interface EditableItem {
   totalPriceOriginal: number;
   /** '' = unlinked text item, 'create' = create new Part in stock, numeric string = existing partId */
   linkMode: string;
+  /** Auto-match hint when matched automatically against existing inventory */
+  autoMatchReason: PartMatchReason | null;
 }
 
-function normalizeMatchKey(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[\u200c\s\-_()/.,]+/g, '')
-    .trim();
+interface SaveProgressState {
+  current: number;
+  total: number;
+  label: string;
 }
 
-function suggestPartId(item: { name: string; sku: string; partNumber: string }, parts: PartSummary[]): string {
-  const codeKey = normalizeMatchKey(item.partNumber || item.sku);
-  const nameKey = normalizeMatchKey(item.name);
-  for (const p of parts) {
-    const pName = normalizeMatchKey(p.name);
-    if (codeKey.length >= 4 && pName.includes(codeKey)) {
-      return String(p.id);
-    }
-    if (nameKey.length >= 6 && (pName === nameKey || pName.includes(nameKey) || nameKey.includes(pName))) {
-      return String(p.id);
-    }
-  }
-  return '';
-}
+const MATCH_REASON_LABEL: Record<PartMatchReason, string> = {
+  url: 'تطابق لینک محصول',
+  code: 'تطابق کد کالا / پارت‌نامبر',
+  name: 'تطابق نام قطعه',
+};
 
 function suggestOrgId(storeName: string, orgs: OrganizationSummary[]): string {
-  const key = normalizeMatchKey(storeName);
+  const key = normalizePersianText(storeName);
   if (key) {
-    const exact = orgs.find((o) => normalizeMatchKey(o.name) === key || normalizeMatchKey(o.name).includes(key));
+    const exact = orgs.find((o) => {
+      const oKey = normalizePersianText(o.name);
+      return oKey === key || oKey.includes(key);
+    });
     if (exact) return String(exact.id);
   }
   const selfOrg = orgs.find((o) => o.isSelf);
@@ -120,9 +125,11 @@ export function InvoiceExtractorView({
   const [notes, setNotes] = useState('');
   const [received, setReceived] = useState(true);
   const [includeShippingRow, setIncludeShippingRow] = useState(true);
+  const [enrichNewPartsFromUrl, setEnrichNewPartsFromUrl] = useState(true);
   const [items, setItems] = useState<EditableItem[]>([]);
   const [nextUid, setNextUid] = useState(500);
   const [saving, setSaving] = useState(false);
+  const [saveProgress, setSaveProgress] = useState<SaveProgressState | null>(null);
 
   const hydrateFromExtracted = (data: ExtractedInvoiceDTO, filename: string) => {
     setExtracted(data);
@@ -139,6 +146,7 @@ export function InvoiceExtractorView({
     setPaymentMethod(data.paymentMethod || '');
     setReceived(true);
     setIncludeShippingRow(data.shippingCostToman > 0);
+    setEnrichNewPartsFromUrl(true);
 
     const metaBits: string[] = [];
     if (data.storeName) metaBits.push(`فروشگاه: ${data.storeName}`);
@@ -149,20 +157,25 @@ export function InvoiceExtractorView({
     setNotes(metaBits.join(' | '));
 
     setItems(
-      data.items.map((it, idx) => ({
-        uid: idx + 1,
-        name: it.name,
-        sku: it.sku,
-        partNumber: it.partNumber,
-        description: it.description,
-        productUrl: it.productUrl,
-        quantity: String(it.quantity),
-        unitPriceToman: String(it.unitPriceToman),
-        totalPriceToman: String(it.totalPriceToman),
-        unitPriceOriginal: it.unitPriceOriginal,
-        totalPriceOriginal: it.totalPriceOriginal,
-        linkMode: suggestPartId(it, parts),
-      })),
+      data.items.map((it, idx) => {
+        const match = matchExtractedItemToPart(it, parts);
+        return {
+          uid: idx + 1,
+          name: it.name,
+          sku: it.sku,
+          partNumber: it.partNumber,
+          description: it.description,
+          productUrl: it.productUrl,
+          quantity: String(it.quantity),
+          unitPriceToman: String(it.unitPriceToman),
+          totalPriceToman: String(it.totalPriceToman),
+          unitPriceOriginal: it.unitPriceOriginal,
+          totalPriceOriginal: it.totalPriceOriginal,
+          // Matched existing part -> add to it automatically; unmatched -> default to creating new part
+          linkMode: match ? String(match.partId) : 'create',
+          autoMatchReason: match ? match.reason : null,
+        };
+      }),
     );
     setNextUid(data.items.length + 100);
   };
@@ -210,6 +223,7 @@ export function InvoiceExtractorView({
     setItems([]);
     setUploadedFilename('');
     setPastedHtml('');
+    setSaveProgress(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -218,6 +232,9 @@ export function InvoiceExtractorView({
       prev.map((row) => {
         if (row.uid !== uid) return row;
         const next = { ...row, ...patch };
+        if ('linkMode' in patch) {
+          next.autoMatchReason = null;
+        }
         if (recalcTotal) {
           const q = Number(next.quantity) || 0;
           const u = Number(next.unitPriceToman) || 0;
@@ -243,7 +260,8 @@ export function InvoiceExtractorView({
         totalPriceToman: '',
         unitPriceOriginal: 0,
         totalPriceOriginal: 0,
-        linkMode: '',
+        linkMode: 'create',
+        autoMatchReason: null,
       },
     ]);
     setNextUid((u) => u + 1);
@@ -253,16 +271,36 @@ export function InvoiceExtractorView({
     setItems((prev) => prev.filter((r) => r.uid !== uid));
   };
 
-  const setAllLinkMode = (mode: '' | 'create') => {
+  const setUnmatchedLinkMode = (mode: '' | 'create') => {
     setItems((prev) =>
       prev.map((row) => {
-        if (mode === 'create' && row.linkMode && row.linkMode !== 'create') {
-          return row; // keep already matched existing part
-        }
+        const isExisting = /^\d+$/.test(row.linkMode);
+        if (isExisting) return row; // keep matched existing parts linked
         return { ...row, linkMode: mode };
       }),
     );
   };
+
+  const setAllRowsUnlinked = () => {
+    setItems((prev) => prev.map((row) => ({ ...row, linkMode: '', autoMatchReason: null })));
+  };
+
+  const rowStats = useMemo(() => {
+    let existingCount = 0;
+    let newCount = 0;
+    let newWithUrlCount = 0;
+    let textOnlyCount = 0;
+    for (const r of items) {
+      if (/^\d+$/.test(r.linkMode)) existingCount += 1;
+      else if (r.linkMode === 'create') {
+        newCount += 1;
+        if (r.productUrl.trim()) newWithUrlCount += 1;
+      } else {
+        textOnlyCount += 1;
+      }
+    }
+    return { existingCount, newCount, newWithUrlCount, textOnlyCount };
+  }, [items]);
 
   const subtotalToman = useMemo(
     () =>
@@ -283,8 +321,8 @@ export function InvoiceExtractorView({
 
   const hasExactStoreOrg = useMemo(() => {
     if (!extracted?.storeName) return true;
-    const key = normalizeMatchKey(extracted.storeName);
-    return orgs.some((o) => normalizeMatchKey(o.name) === key);
+    const key = normalizePersianText(extracted.storeName);
+    return orgs.some((o) => normalizePersianText(o.name) === key);
   }, [extracted, orgs]);
 
   const handleQuickCreateOrg = async () => {
@@ -321,7 +359,8 @@ export function InvoiceExtractorView({
       notes,
       items: items.map((r) => {
         const unit = (Number(r.unitPriceToman) || 0) * multiplier;
-        const tot = (Number(r.totalPriceToman) || (Number(r.quantity) || 1) * (Number(r.unitPriceToman) || 0)) * multiplier;
+        const tot =
+          (Number(r.totalPriceToman) || (Number(r.quantity) || 1) * (Number(r.unitPriceToman) || 0)) * multiplier;
         return {
           name: r.name || 'کالای بدون نام',
           sku: r.partNumber && r.sku && r.partNumber !== r.sku ? `${r.sku} / ${r.partNumber}` : r.partNumber || r.sku,
@@ -389,6 +428,10 @@ export function InvoiceExtractorView({
     }
 
     setSaving(true);
+    const newRowsToProcess = validItems.filter((r) => r.linkMode === 'create');
+    const totalNewSteps = newRowsToProcess.length;
+    let processedNewSteps = 0;
+
     try {
       const resolvedItems: Array<{
         partId: number | null;
@@ -398,7 +441,10 @@ export function InvoiceExtractorView({
         notes: string;
       }> = [];
 
+      const createdPartCache = new Map<string, number>();
       let createdPartsCount = 0;
+      let enrichedFromUrlCount = 0;
+      let linkedExistingCount = 0;
 
       for (const row of validItems) {
         let partId: number | null = null;
@@ -410,20 +456,94 @@ export function InvoiceExtractorView({
           : qty * unitP;
 
         if (row.linkMode === 'create') {
-          const descLines: string[] = [];
-          if (row.description) descLines.push(row.description);
-          if (row.sku) descLines.push(`کد کالا: ${row.sku}`);
-          if (row.partNumber && row.partNumber !== row.sku) descLines.push(`پارت‌نامبر: ${row.partNumber}`);
-          const createdPart = await api.createPart({
-            name: cleanName.slice(0, 180),
-            description: descLines.join('\n'),
-            sourceUrl: row.productUrl || undefined,
-            tagIds: [],
+          processedNewSteps += 1;
+          const dedupKey = buildNewPartDedupKey({
+            name: cleanName,
+            sku: row.sku,
+            partNumber: row.partNumber,
+            productUrl: row.productUrl,
           });
-          partId = createdPart.id;
-          createdPartsCount += 1;
+          const cachedId = createdPartCache.get(dedupKey);
+          if (cachedId !== undefined) {
+            partId = cachedId;
+          } else {
+            let finalName = cleanName;
+            let finalImagePath: string | null = null;
+            let scrapedDesc = '';
+            let datasheetsToAttach: Array<{ title: string; url: string }> = [];
+
+            if (enrichNewPartsFromUrl && row.productUrl.trim()) {
+              setSaveProgress({
+                current: processedNewSteps,
+                total: totalNewSteps,
+                label: `استخراج عکس و مشخصات از فروشگاه: ${cleanName.slice(0, 55)}`,
+              });
+              try {
+                const scraped = await api.extractProduct(row.productUrl.trim());
+                if (scraped.imagePath) finalImagePath = scraped.imagePath;
+                if (scraped.description && scraped.description.trim()) {
+                  scrapedDesc = scraped.description.trim();
+                }
+                if (!row.name.trim() && scraped.name) {
+                  finalName = scraped.name.trim();
+                }
+                if (Array.isArray(scraped.datasheets) && scraped.datasheets.length > 0) {
+                  datasheetsToAttach = scraped.datasheets.slice(0, 3);
+                }
+                if (scraped.imagePath || scrapedDesc || datasheetsToAttach.length > 0) {
+                  enrichedFromUrlCount += 1;
+                }
+              } catch {
+                // Gracefully fall back to invoice metadata if store is unreachable or blocked
+              }
+            } else {
+              setSaveProgress({
+                current: processedNewSteps,
+                total: totalNewSteps,
+                label: `ثبت قطعه جدید در انبار: ${cleanName.slice(0, 55)}`,
+              });
+            }
+
+            const descParts: string[] = [];
+            if (scrapedDesc) {
+              descParts.push(scrapedDesc);
+            } else if (row.description) {
+              descParts.push(row.description);
+            }
+            const metaLines: string[] = [];
+            if (row.sku) metaLines.push(`کد کالا: ${row.sku}`);
+            if (row.partNumber && row.partNumber !== row.sku) {
+              metaLines.push(`پارت‌نامبر: ${row.partNumber}`);
+            }
+            if (metaLines.length > 0) {
+              const joinedDesc = descParts.join('\n');
+              const missingMeta = metaLines.filter((m) => !joinedDesc.includes(m));
+              if (missingMeta.length > 0) descParts.push(missingMeta.join('\n'));
+            }
+
+            const createdPart = await api.createPart({
+              name: finalName.slice(0, 180),
+              description: descParts.join('\n\n').trim(),
+              sourceUrl: row.productUrl.trim() || undefined,
+              imagePath: finalImagePath,
+              tagIds: [],
+            });
+            partId = createdPart.id;
+            createdPartCache.set(dedupKey, partId);
+            createdPartsCount += 1;
+
+            // Attach extracted PDF datasheets (best-effort)
+            for (const ds of datasheetsToAttach) {
+              try {
+                await api.addPartAttachment(partId, { title: ds.title, url: ds.url });
+              } catch {
+                // Non-fatal: continue saving remaining items
+              }
+            }
+          }
         } else if (row.linkMode && /^\d+$/.test(row.linkMode)) {
           partId = Number(row.linkMode);
+          linkedExistingCount += 1;
         }
 
         const itemNoteParts: string[] = [];
@@ -450,6 +570,12 @@ export function InvoiceExtractorView({
         });
       }
 
+      setSaveProgress({
+        current: totalNewSteps,
+        total: Math.max(1, totalNewSteps),
+        label: 'ثبت نهایی فاکتور و همگام‌سازی موجودی انبار…',
+      });
+
       const saved = await api.createInvoice({
         organizationId: Number(orgId),
         invoiceDate: invoiceDate || jalaliTodayStr(),
@@ -460,16 +586,26 @@ export function InvoiceExtractorView({
         items: resolvedItems,
       });
 
-      const extraMsg =
-        createdPartsCount > 0
-          ? ` و ${toPersianDigits(createdPartsCount)} قطعه جدید به انبار اضافه شد`
-          : '';
-      onToast('success', `فاکتور #${toPersianDigits(saved.invoice.id)} با موفقیت ثبت شد${extraMsg}.`);
+      const summaryBits: string[] = [];
+      if (createdPartsCount > 0) {
+        const enrichedTxt =
+          enrichedFromUrlCount > 0
+            ? ` (${toPersianDigits(enrichedFromUrlCount)} مورد با عکس و مشخصات فروشگاه)`
+            : '';
+        summaryBits.push(`${toPersianDigits(createdPartsCount)} قطعه جدید ساخته شد${enrichedTxt}`);
+      }
+      if (linkedExistingCount > 0) {
+        summaryBits.push(`موجودی ${toPersianDigits(linkedExistingCount)} قطعه موجود افزایش یافت`);
+      }
+
+      const detailSuffix = summaryBits.length > 0 ? ` — ${summaryBits.join(' و ')}` : '';
+      onToast('success', `فاکتور #${toPersianDigits(saved.invoice.id)} با موفقیت ثبت شد${detailSuffix}.`);
       await onInvoiceSaved(saved);
     } catch (err) {
       onToast('error', err instanceof Error ? err.message : 'خطا در ثبت فاکتور استخراج‌شده');
     } finally {
       setSaving(false);
+      setSaveProgress(null);
     }
   };
 
@@ -495,7 +631,8 @@ export function InvoiceExtractorView({
             <button
               type="button"
               onClick={handleReset}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#c8b89a] dark:border-[#4d3729] text-slate-700 dark:text-slate-200 hover:bg-[#ede5d4] dark:hover:bg-[#2e2219]"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#c8b89a] dark:border-[#4d3729] text-slate-700 dark:text-slate-200 hover:bg-[#ede5d4] dark:hover:bg-[#2e2219] disabled:opacity-50"
             >
               <RotateCcw size={14} />
               <span>فایل جدید</span>
@@ -827,6 +964,49 @@ export function InvoiceExtractorView({
                 <span className="text-slate-500 dark:text-slate-400">پرداخت: {paymentMethod}</span>
               )}
             </div>
+
+            {/* Inventory Sync & Product Page Auto-Enrichment Controls */}
+            <div className="rounded-lg border border-[#c8b89a] dark:border-[#4d3729] bg-[#f3ecdd]/80 dark:bg-[#2a1f17] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  id="ext-enrich-url"
+                  type="checkbox"
+                  checked={enrichNewPartsFromUrl}
+                  onChange={(e) => setEnrichNewPartsFromUrl(e.target.checked)}
+                  disabled={saving}
+                  className="mt-0.5 h-4 w-4 rounded border-[#8b5e3c] text-[#8b5e3c] focus:ring-[#8b5e3c]"
+                />
+                <span className="space-y-0.5">
+                  <span className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                    <Globe size={14} className="text-[#8b5e3c] dark:text-[#d9a773]" />
+                    <span>استخراج خودکار عکس، توضیحات و دیتاشیت قطعات جدید از لینک فروشگاه</span>
+                  </span>
+                  <span className="block text-[11px] text-slate-600 dark:text-slate-400">
+                    قطعات موجود در انبار به‌صورت خودکار شناسایی شده و فقط به موجودی‌شان اضافه می‌شود؛ برای قطعات جدید دارای لینک، در صورت فعال بودن این گزینه، تصویر و مشخصات فنی از صفحه محصول واکشی می‌شود.
+                  </span>
+                </span>
+              </label>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0 text-[11px] font-medium">
+                {rowStats.existingCount > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-emerald-300/80 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300">
+                    <PackageCheck size={13} />
+                    <span>{toPersianDigits(rowStats.existingCount)} موجود در انبار</span>
+                  </span>
+                )}
+                {rowStats.newCount > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#c8b89a] dark:border-[#5a4030] bg-[#faf7f2] dark:bg-[#241a13] text-[#5c3d28] dark:text-[#e5c199]">
+                    <PackagePlus size={13} />
+                    <span>
+                      {toPersianDigits(rowStats.newCount)} قطعه جدید
+                      {rowStats.newWithUrlCount > 0
+                        ? ` (${toPersianDigits(rowStats.newWithUrlCount)} با لینک)`
+                        : ''}
+                    </span>
+                  </span>
+                )}
+              </div>
+            </div>
           </section>
 
           {/* Editable Items Table */}
@@ -838,22 +1018,33 @@ export function InvoiceExtractorView({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setAllLinkMode('create')}
-                  className="px-2.5 py-1 text-xs font-medium rounded-md border border-[#c8b89a] dark:border-[#4d3729] bg-[#faf7f2] dark:bg-[#241a13] text-[#5c3d28] dark:text-[#e5c199] hover:bg-[#e5d9c3] dark:hover:bg-[#3a2b20]"
+                  disabled={saving}
+                  onClick={() => setUnmatchedLinkMode('create')}
+                  className="px-2.5 py-1 text-xs font-medium rounded-md border border-[#c8b89a] dark:border-[#4d3729] bg-[#faf7f2] dark:bg-[#241a13] text-[#5c3d28] dark:text-[#e5c199] hover:bg-[#e5d9c3] dark:hover:bg-[#3a2b20] disabled:opacity-50"
                 >
-                  ساخت خودکار قطعه برای ردیف‌های جدید
+                  ساخت قطعه برای ردیف‌های جدید
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAllLinkMode('')}
-                  className="px-2.5 py-1 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  disabled={saving}
+                  onClick={() => setUnmatchedLinkMode('')}
+                  className="px-2.5 py-1 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
                 >
-                  فقط ثبت در فاکتور
+                  ردیف‌های جدید فقط در فاکتور
                 </button>
                 <button
                   type="button"
+                  disabled={saving}
+                  onClick={setAllRowsUnlinked}
+                  className="px-2.5 py-1 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                >
+                  قطع اتصال همه
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
                   onClick={addEmptyRow}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md text-blue-700 dark:text-blue-400 hover:underline"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md text-blue-700 dark:text-blue-400 hover:underline disabled:opacity-50"
                 >
                   <Plus size={14} />
                   <span>افزودن ردیف</span>
@@ -866,8 +1057,8 @@ export function InvoiceExtractorView({
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400 bg-[#ede5d4]/50 dark:bg-[#2e2219]/70">
                     <th className="text-center py-2.5 px-2.5 w-10">#</th>
-                    <th className="text-right py-2.5 px-3 min-w-[320px] w-[40%]">نام کالا / قطعه</th>
-                    <th className="text-right py-2.5 px-3 min-w-[190px] w-[210px]">اتصال به انبار قطعات</th>
+                    <th className="text-right py-2.5 px-3 min-w-[300px] w-[38%]">نام کالا / قطعه</th>
+                    <th className="text-right py-2.5 px-3 min-w-[210px] w-[230px]">اتصال به انبار قطعات</th>
                     <th className="text-center py-2.5 px-2 w-20">تعداد</th>
                     <th className="text-left py-2.5 px-2.5 w-28">قیمت واحد (تومان)</th>
                     <th className="text-left py-2.5 px-2.5 w-32">جمع ردیف (تومان)</th>
@@ -875,98 +1066,152 @@ export function InvoiceExtractorView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {items.map((row, idx) => (
-                    <tr key={row.uid} className="align-top hover:bg-[#f4ede0]/60 dark:hover:bg-[#2a1f17]/50">
-                      <td className="py-2.5 px-2.5 text-center text-xs font-mono tabular-nums text-slate-500">
-                        {toPersianDigits(idx + 1)}
-                      </td>
-                      <td className="py-2 px-3 space-y-1">
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            aria-label={`نام کالای ردیف ${idx + 1}`}
-                            value={row.name}
-                            onChange={(e) => updateItem(row.uid, { name: e.target.value })}
-                            className="w-full rounded-md border border-slate-300/90 dark:border-slate-700 bg-sepia-card dark:bg-slate-950 px-2.5 py-1.5 text-xs font-medium"
-                          />
-                          {row.productUrl && (
-                            <a
-                              href={row.productUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title="مشاهده صفحه محصول"
-                              className="p-1.5 text-slate-400 hover:text-blue-600 shrink-0"
-                            >
-                              <ExternalLink size={14} />
-                            </a>
-                          )}
-                        </div>
-                        {(row.sku || row.partNumber) && (
-                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 flex flex-wrap gap-2">
-                            {row.sku && <span>کد: {row.sku}</span>}
-                            {row.partNumber && row.partNumber !== row.sku && <span>پارت: {row.partNumber}</span>}
+                  {items.map((row, idx) => {
+                    const isExistingLinked = /^\d+$/.test(row.linkMode);
+                    const isCreatingNew = row.linkMode === 'create';
+                    return (
+                      <tr key={row.uid} className="align-top hover:bg-[#f4ede0]/60 dark:hover:bg-[#2a1f17]/50">
+                        <td className="py-2.5 px-2.5 text-center text-xs font-mono tabular-nums text-slate-500">
+                          {toPersianDigits(idx + 1)}
+                        </td>
+                        <td className="py-2 px-3 space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              aria-label={`نام کالای ردیف ${idx + 1}`}
+                              value={row.name}
+                              onChange={(e) => updateItem(row.uid, { name: e.target.value })}
+                              className="w-full rounded-md border border-slate-300/90 dark:border-slate-700 bg-sepia-card dark:bg-slate-950 px-2.5 py-1.5 text-xs font-medium"
+                            />
+                            {row.productUrl && (
+                              <a
+                                href={row.productUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="مشاهده صفحه محصول"
+                                className="p-1.5 text-slate-400 hover:text-blue-600 shrink-0"
+                              >
+                                <ExternalLink size={14} />
+                              </a>
+                            )}
                           </div>
-                        )}
-                      </td>
-                      <td className="py-2 px-3">
-                        <select
-                          aria-label={`اتصال به قطعه ردیف ${idx + 1}`}
-                          value={row.linkMode}
-                          onChange={(e) => updateItem(row.uid, { linkMode: e.target.value })}
-                          className="w-full rounded-md border border-slate-300/90 dark:border-slate-700 bg-sepia-card dark:bg-slate-950 px-2 py-1.5 text-xs"
-                        >
-                          <option value="">— فقط آیتم فاکتور (بدون اتصال) —</option>
-                          <option value="create">+ ساخت قطعه جدید در انبار</option>
-                          {parts.map((p) => (
-                            <option key={p.id} value={String(p.id)}>
-                              {p.name}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="py-2 px-2">
-                        <input
-                          type="number"
-                          min="1"
-                          aria-label={`تعداد ردیف ${idx + 1}`}
-                          value={row.quantity}
-                          onChange={(e) => updateItem(row.uid, { quantity: e.target.value }, true)}
-                          className="w-full rounded-md border border-slate-300/90 dark:border-slate-700 bg-sepia-card dark:bg-slate-950 px-2 py-1.5 text-xs font-mono tabular-nums text-center"
-                        />
-                      </td>
-                      <td className="py-2 px-2.5">
-                        <PriceInput
-                          aria-label={`قیمت واحد ردیف ${idx + 1}`}
-                          value={row.unitPriceToman}
-                          onChange={(raw) => updateItem(row.uid, { unitPriceToman: raw }, true)}
-                          placeholder="۰"
-                          className="w-full rounded-md border border-slate-300/90 dark:border-slate-700 bg-sepia-card dark:bg-slate-950 px-2 py-1.5 text-xs font-mono tabular-nums"
-                        />
-                      </td>
-                      <td className="py-2 px-2.5">
-                        <PriceInput
-                          aria-label={`جمع کل ردیف ${idx + 1}`}
-                          value={row.totalPriceToman}
-                          onChange={(raw) => updateItem(row.uid, { totalPriceToman: raw })}
-                          placeholder="۰"
-                          className="w-full rounded-md border border-slate-300/90 dark:border-slate-700 bg-sepia-card dark:bg-slate-950 px-2 py-1.5 text-xs font-mono font-semibold tabular-nums"
-                        />
-                      </td>
-                      <td className="py-2 px-2 text-center">
-                        <button
-                          type="button"
-                          onClick={() => removeRow(row.uid)}
-                          aria-label={`حذف ردیف ${idx + 1}`}
-                          className="p-1.5 rounded-md text-slate-400 hover:text-rose-600"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                          {(row.sku || row.partNumber) && (
+                            <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 flex flex-wrap gap-2">
+                              {row.sku && <span>کد: {row.sku}</span>}
+                              {row.partNumber && row.partNumber !== row.sku && <span>پارت: {row.partNumber}</span>}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 space-y-1">
+                          <select
+                            aria-label={`اتصال به قطعه ردیف ${idx + 1}`}
+                            value={row.linkMode}
+                            onChange={(e) => updateItem(row.uid, { linkMode: e.target.value })}
+                            className={`w-full rounded-md border px-2 py-1.5 text-xs ${
+                              isExistingLinked
+                                ? 'border-emerald-400/90 dark:border-emerald-700 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-950 dark:text-emerald-200'
+                                : 'border-slate-300/90 dark:border-slate-700 bg-sepia-card dark:bg-slate-950'
+                            }`}
+                          >
+                            <option value="create">+ ساخت قطعه جدید در انبار</option>
+                            <option value="">— فقط آیتم فاکتور (بدون اتصال) —</option>
+                            {parts.map((p) => (
+                              <option key={p.id} value={String(p.id)}>
+                                {p.name} (موجود: {toPersianDigits(p.quantityFree)})
+                              </option>
+                            ))}
+                          </select>
+                          {isExistingLinked && (
+                            <div className="text-[11px] text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                              <PackageCheck size={12} className="shrink-0" />
+                              <span>
+                                {row.autoMatchReason
+                                  ? `${MATCH_REASON_LABEL[row.autoMatchReason]} · به موجودی اضافه می‌شود`
+                                  : 'به موجودی این قطعه اضافه می‌شود'}
+                              </span>
+                            </div>
+                          )}
+                          {isCreatingNew && (
+                            <div className="text-[11px] text-[#7a5436] dark:text-[#d9a773] flex items-center gap-1">
+                              <PackagePlus size={12} className="shrink-0" />
+                              <span>
+                                {enrichNewPartsFromUrl && row.productUrl
+                                  ? 'قطعه جدید · دریافت عکس و مشخصات از لینک'
+                                  : 'قطعه جدید · ثبت با اطلاعات فاکتور'}
+                              </span>
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2 px-2">
+                          <input
+                            type="number"
+                            min="1"
+                            aria-label={`تعداد ردیف ${idx + 1}`}
+                            value={row.quantity}
+                            onChange={(e) => updateItem(row.uid, { quantity: e.target.value }, true)}
+                            className="w-full rounded-md border border-slate-300/90 dark:border-slate-700 bg-sepia-card dark:bg-slate-950 px-2 py-1.5 text-xs font-mono tabular-nums text-center"
+                          />
+                        </td>
+                        <td className="py-2 px-2.5">
+                          <PriceInput
+                            aria-label={`قیمت واحد ردیف ${idx + 1}`}
+                            value={row.unitPriceToman}
+                            onChange={(raw) => updateItem(row.uid, { unitPriceToman: raw }, true)}
+                            placeholder="۰"
+                            className="w-full rounded-md border border-slate-300/90 dark:border-slate-700 bg-sepia-card dark:bg-slate-950 px-2 py-1.5 text-xs font-mono tabular-nums"
+                          />
+                        </td>
+                        <td className="py-2 px-2.5">
+                          <PriceInput
+                            aria-label={`جمع کل ردیف ${idx + 1}`}
+                            value={row.totalPriceToman}
+                            onChange={(raw) => updateItem(row.uid, { totalPriceToman: raw })}
+                            placeholder="۰"
+                            className="w-full rounded-md border border-slate-300/90 dark:border-slate-700 bg-sepia-card dark:bg-slate-950 px-2 py-1.5 text-xs font-mono font-semibold tabular-nums"
+                          />
+                        </td>
+                        <td className="py-2 px-2 text-center">
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => removeRow(row.uid)}
+                            aria-label={`حذف ردیف ${idx + 1}`}
+                            className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 disabled:opacity-40"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
+
+            {/* Live Progress Bar while enriching / saving */}
+            {saveProgress && (
+              <div className="px-5 py-3 border-t border-[#c8b89a] dark:border-[#4d3729] bg-[#f5efe3] dark:bg-[#211711] space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-200">
+                  <span className="inline-flex items-center gap-2 font-medium">
+                    <Loader2 size={14} className="animate-spin text-[#8b5e3c] dark:text-[#d9a773]" />
+                    <span>{saveProgress.label}</span>
+                  </span>
+                  {saveProgress.total > 0 && (
+                    <span className="font-mono tabular-nums text-slate-500">
+                      {toPersianDigits(saveProgress.current)} / {toPersianDigits(saveProgress.total)}
+                    </span>
+                  )}
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-[#e2d6be] dark:bg-[#3a2b20] overflow-hidden">
+                  <div
+                    className="h-full bg-[#8b5e3c] dark:bg-[#d9a773] transition-all duration-300"
+                    style={{
+                      width: `${Math.min(100, Math.round((saveProgress.current / Math.max(1, saveProgress.total)) * 100))}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Totals & Save Bar */}
             <div className="px-5 py-4 border-t border-[#c8b89a] dark:border-[#4d3729] bg-[#ede5d4]/60 dark:bg-[#2e2219]/80 flex flex-wrap items-center justify-between gap-4">
@@ -1007,8 +1252,8 @@ export function InvoiceExtractorView({
                 onClick={() => void handleSaveToSystem()}
                 className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg bg-blue-700 hover:bg-blue-800 text-white disabled:opacity-50 transition-colors"
               >
-                <Save size={16} />
-                <span>{saving ? 'در حال ثبت فاکتور…' : 'ثبت در فاکتورهای سیستم'}</span>
+                {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                <span>{saving ? 'در حال ثبت و همگام‌سازی…' : 'ثبت در فاکتورهای سیستم'}</span>
               </button>
             </div>
           </section>
