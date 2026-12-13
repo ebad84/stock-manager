@@ -1,0 +1,276 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ==========================================================================
+   Original Stock Manager "Sepia" Palette Tokens
+   --bg: #f5f0e8 | --card-bg: #faf7f2 | --th-bg: #ede5d4 | --border: #c8b89a
+   --text: #3d2b1f | --text-muted: #7a6050 | --accent: #8b5e3c
+   --accent-hover: #6b4a2e | --accent-soft: #d4a96a
+   --success: #2e7d32 | --danger: #c0392b | --warning: #e65100
+   ========================================================================== */
+@theme {
+  /* Explicit Sepia Design Tokens */
+  --color-sepia-bg: #f5f0e8;
+  --color-sepia-card: #faf7f2;
+  --color-sepia-ivory: #fffdf9;
+  --color-sepia-sand: #ede5d4;
+  --color-sepia-soft: #f3ecdf;
+  --color-sepia-border: #c8b89a;
+  --color-sepia-line: #dfd3be;
+  --color-sepia-ink: #3d2b1f;
+  --color-sepia-muted: #7a6050;
+  --color-sepia-accent: #8b5e3c;
+  --color-sepia-accent-hover: #6b4a2e;
+  --color-sepia-gold: #d4a96a;
+  --color-sepia-success: #2e7d32;
+  --color-sepia-danger: #c0392b;
+  --color-sepia-warning: #e65100;
+
+  /* Map neutral & semantic utility ramps to the authentic Sepia palette
+     so every inner view, table, modal, and input harmonizes seamlessly. */
+  --color-slate-50: #f5f0e8;
+  --color-slate-100: #ede5d4;
+  --color-slate-200: #dfd3be;
+  --color-slate-300: #c8b89a;
+  --color-slate-400: #9b8270;
+  --color-slate-500: #7a6050;
+  --color-slate-600: #634a3a;
+  --color-slate-700: #4d3729;
+  --color-slate-800: #3d2b1f;
+  --color-slate-900: #281c14;
+  --color-slate-950: #1b130d;
+
+  --color-blue-50: #f3ecdf;
+  --color-blue-100: #eadcc6;
+  --color-blue-200: #dec6a2;
+  --color-blue-300: #d4a96a;
+  --color-blue-400: #d4a96a;
+  --color-blue-500: #a47148;
+  --color-blue-600: #8b5e3c;
+  --color-blue-700: #8b5e3c;
+  --color-blue-800: #6b4a2e;
+  --color-blue-900: #4e3420;
+  --color-blue-950: #332215;
+
+  --color-emerald-50: #eef5ee;
+  --color-emerald-200: #c0d9c1;
+  --color-emerald-400: #6fb573;
+  --color-emerald-600: #2e7d32;
+  --color-emerald-700: #2e7d32;
+  --color-emerald-800: #236026;
+  --color-emerald-950: #172b18;
+
+  --color-rose-50: #fbedeb;
+  --color-rose-200: #ebc2bd;
+  --color-rose-400: #df7d72;
+  --color-rose-600: #c0392b;
+  --color-rose-700: #992d22;
+  --color-rose-800: #7f241b;
+  --color-rose-950: #331512;
+
+  --color-amber-50: #fdf1e6;
+  --color-amber-200: #f3cfa9;
+  --color-amber-400: #e5934c;
+  --color-amber-600: #e65100;
+  --color-amber-700: #c84700;
+  --color-amber-950: #381d0a;
+}
+
+@layer base {
+  :root {
+    --font-sans: 'Vazirmatn', system-ui, -apple-system, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: #f5f0e8;
+    color: #3d2b1f;
+  }
+
+  html.dark {
+    background-color: #1b130d;
+    color: #f5f0e8;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Custom Sepia Scrollbars (Web App Native Look) */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #c8b89a #f5f0e8;
+  }
+
+  .dark * {
+    scrollbar-color: #4d3729 #1b130d;
+  }
+
+  ::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #f5f0e8;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: #c8b89a;
+    border: 2px solid #f5f0e8;
+    border-radius: 9999px;
+    transition: background-color 150ms ease;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: #8b5e3c;
+  }
+
+  ::-webkit-scrollbar-thumb:active {
+    background-color: #6b4a2e;
+  }
+
+  ::-webkit-scrollbar-corner {
+    background: #f5f0e8;
+  }
+
+  .dark ::-webkit-scrollbar-track,
+  .dark ::-webkit-scrollbar-corner {
+    background: #1b130d;
+  }
+
+  .dark ::-webkit-scrollbar-thumb {
+    background-color: #4d3729;
+    border-color: #1b130d;
+  }
+
+  .dark ::-webkit-scrollbar-thumb:hover {
+    background-color: #d4a96a;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Rendered Markdown prose inside Project details — authentic Sepia styling */
+.md-content h1 {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: #6b4a2e;
+  border-bottom: 2px solid #d4a96a;
+  padding-bottom: 0.25rem;
+  margin: 0.9rem 0 0.45rem;
+}
+.dark .md-content h1 {
+  color: #d4a96a;
+}
+.md-content h2 {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #6b4a2e;
+  border-bottom: 1px solid #c8b89a;
+  padding-bottom: 0.2rem;
+  margin: 0.85rem 0 0.4rem;
+}
+.dark .md-content h2 {
+  color: #e6c692;
+  border-color: #4d3729;
+}
+.md-content h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0.7rem 0 0.3rem;
+}
+.md-content p {
+  margin: 0.45rem 0;
+  line-height: 1.8;
+}
+.md-content ul,
+.md-content ol {
+  padding-inline-start: 1.4rem;
+  margin: 0.45rem 0;
+}
+.md-content ul {
+  list-style-type: disc;
+}
+.md-content ol {
+  list-style-type: decimal;
+}
+.md-content li {
+  margin: 0.2rem 0;
+}
+.md-content li::marker {
+  color: #8b5e3c;
+}
+.md-content code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+  background: #efe7d7;
+  border: 1px solid #c8b89a;
+  direction: ltr;
+  display: inline-block;
+}
+.dark .md-content code {
+  background: #2f2218;
+  border-color: #4d3729;
+}
+.md-content pre {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  padding: 0.8rem 1rem;
+  border-radius: 0.5rem;
+  background: #3d2b1f;
+  color: #f5f0e8;
+  overflow-x: auto;
+  direction: ltr;
+  text-align: left;
+  margin: 0.65rem 0;
+}
+.md-content pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+}
+.md-content blockquote {
+  padding: 0.5rem 0.95rem;
+  border-radius: 0.375rem;
+  background: #f3ecdf;
+  color: #7a6050;
+  margin: 0.55rem 0;
+}
+.dark .md-content blockquote {
+  background: #2c2017;
+  color: #c8b89a;
+}
+.md-content a {
+  color: #8b5e3c;
+  text-decoration: underline;
+  text-decoration-color: #d4a96a;
+  text-underline-offset: 3px;
+}
+.dark .md-content a {
+  color: #d4a96a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
