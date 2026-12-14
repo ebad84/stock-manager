@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
+  PackageCheck,
+  PackagePlus,
   Pencil,
   Plus,
   Receipt,
@@ -20,10 +22,16 @@ import type {
   OrganizationSummary,
   PartSummary,
   ProjectDetailDTO,
+  ProjectInvoicePartSummary,
+  SkippedInvoiceAllocation,
 } from '../lib/types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { JalaliDateInput } from './JalaliDateInput';
 import { PartImage } from './PartImage';
+import {
+  ProjectPartCombobox,
+  type SelectedProjectPartChoice,
+} from './ProjectPartCombobox';
 import { ProjectFormModal } from './ProjectsView';
 
 interface ProjectDetailViewProps {
@@ -52,15 +60,18 @@ export function ProjectDetailView({
   onToast,
 }: ProjectDetailViewProps) {
   const { project, parts, images, invoices } = detail;
+  const invoiceParts = detail.invoiceParts ?? [];
 
   const [editOpen, setEditOpen] = useState(false);
   const [completeOpen, setCompleteOpen] = useState(false);
+  const [completeNoReturnOpen, setCompleteNoReturnOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [assignInvoicesOpen, setAssignInvoicesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   // Add part form
   const [partId, setPartId] = useState('');
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState<number | null>(null);
   const [orgId, setOrgId] = useState('');
   const [qtyUsed, setQtyUsed] = useState('1');
   const [dateAssigned, setDateAssigned] = useState(jalaliTodayStr());
@@ -73,6 +84,49 @@ export function ProjectDetailView({
   const [imgCaption, setImgCaption] = useState('');
   const [imgDataUrl, setImgDataUrl] = useState('');
 
+  const remainingInvoiceParts = useMemo(
+    () => invoiceParts.filter((ip) => ip.remainingQuantity > 0),
+    [invoiceParts],
+  );
+
+  const invoiceProgressMap = useMemo(() => {
+    const map = new Map<number, { total: number; allocated: number; remaining: number }>();
+    for (const ip of invoiceParts) {
+      const cur = map.get(ip.invoiceId) ?? { total: 0, allocated: 0, remaining: 0 };
+      cur.total += ip.invoiceQuantity;
+      cur.allocated += ip.allocatedQuantity;
+      cur.remaining += ip.remainingQuantity;
+      map.set(ip.invoiceId, cur);
+    }
+    return map;
+  }, [invoiceParts]);
+
+  const activeSelectedInvoiceEntry = useMemo(
+    () =>
+      partId && selectedInvoiceId !== null
+        ? invoiceParts.find(
+            (ip) => ip.partId === Number(partId) && ip.invoiceId === selectedInvoiceId,
+          ) ?? null
+        : null,
+    [invoiceParts, partId, selectedInvoiceId],
+  );
+
+  const handleSelectPartChoice = (choice: SelectedProjectPartChoice | null) => {
+    if (!choice) {
+      setPartId('');
+      setSelectedInvoiceId(null);
+      return;
+    }
+    setPartId(String(choice.partId));
+    setSelectedInvoiceId(choice.invoiceId);
+    if (choice.invoiceId !== null && choice.organizationId !== null) {
+      setOrgId(String(choice.organizationId));
+    }
+    if (choice.remainingInInvoice !== null && choice.remainingInInvoice > 0) {
+      setQtyUsed(String(Math.min(Number(qtyUsed) || 1, choice.remainingInInvoice) || 1));
+    }
+  };
+
   const handleAddPart = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!partId) {
@@ -84,17 +138,53 @@ export function ProjectDetailView({
       await api.addProjectPart(project.id, {
         partId: Number(partId),
         organizationId: orgId ? Number(orgId) : null,
+        invoiceId: selectedInvoiceId,
         quantityUsed: Number(qtyUsed) || 1,
         dateAssigned,
         notes: partNotes,
       });
       setPartId('');
+      setSelectedInvoiceId(null);
       setQtyUsed('1');
       setPartNotes('');
       await onRefresh();
-      onToast('success', 'قطعه به پروژه اختصاص داده شد.');
+      onToast(
+        'success',
+        selectedInvoiceId
+          ? `قطعه از فاکتور #${toPersianDigits(selectedInvoiceId)} به پروژه اختصاص داده شد.`
+          : 'قطعه به پروژه اختصاص داده شد.',
+      );
     } catch (err) {
       onToast('error', err instanceof Error ? err.message : 'خطا در افزودن قطعه');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAllocateInvoiceParts = async (targetInvoiceIds?: number[]) => {
+    setBusy(true);
+    try {
+      const res = await api.allocateProjectInvoiceParts(project.id, {
+        invoiceIds: targetInvoiceIds,
+        dateAssigned,
+      });
+      await onRefresh();
+      if (res.allocatedUnits > 0) {
+        const skipMsg =
+          res.skippedParts.length > 0
+            ? ` (${toPersianDigits(res.skippedParts.length)} مورد به دلیل کمبود موجودی آزاد کامل تخصیص نیافت)`
+            : '';
+        onToast(
+          'success',
+          `${toPersianDigits(res.allocatedUnits)} عدد از قطعات فاکتور به پروژه تخصیص داده شد.${skipMsg}`,
+        );
+      } else if (res.skippedParts.length > 0) {
+        onToast('error', 'موجودی آزاد کافی برای تخصیص قطعات باقی‌مانده فاکتور در انبار وجود ندارد.');
+      } else {
+        onToast('success', 'همه قطعات فاکتورهای انتخاب‌شده قبلاً به پروژه تخصیص یافته‌اند.');
+      }
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'خطا در تخصیص قطعات فاکتور');
     } finally {
       setBusy(false);
     }
@@ -210,14 +300,24 @@ export function ProjectDetailView({
 
         <div className="flex flex-wrap items-center gap-2">
           {project.status !== 'completed' && (
-            <button
-              type="button"
-              onClick={() => setCompleteOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
-            >
-              <CheckCircle2 size={15} />
-              <span>اتمام پروژه و برگشت قطعات</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setCompleteOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
+              >
+                <CheckCircle2 size={15} />
+                <span>اتمام پروژه و برگشت قطعات</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompleteNoReturnOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#9a5f26] hover:bg-[#7d4b1c] text-white whitespace-nowrap"
+              >
+                <PackageCheck size={15} />
+                <span>اتمام بدون بازگشت قطعات</span>
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -295,90 +395,130 @@ export function ProjectDetailView({
       </section>
 
       {/* Allocated Parts */}
-      <section className="rounded-xl border border-[#c8b89a] dark:border-[#4d3729] bg-[#faf7f2] dark:bg-[#241a13] overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#c8b89a] dark:border-[#4d3729] bg-[#ede5d4]/75 dark:bg-[#2e2219]">
+      <section className="rounded-xl border border-[#c8b89a] dark:border-[#4d3729] bg-[#faf7f2] dark:bg-[#241a13]">
+        <div className="px-5 py-4 rounded-t-xl border-b border-[#c8b89a] dark:border-[#4d3729] bg-[#ede5d4]/75 dark:bg-[#2e2219] flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">
             قطعات اختصاص‌یافته به پروژه
           </h3>
+          {remainingInvoiceParts.length > 0 && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleAllocateInvoiceParts()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#b98344] dark:border-[#a06d33] bg-[#fdf4e3] dark:bg-[#3a2a19] text-[#6d4214] dark:text-[#f3cc9b] hover:bg-[#f7e5c5] dark:hover:bg-[#49341e] transition-colors whitespace-nowrap disabled:opacity-60"
+            >
+              <PackagePlus size={14} />
+              <span>
+                تخصیص همه قطعات فاکتورها (
+                {toPersianDigits(
+                  remainingInvoiceParts.reduce((s, ip) => s + ip.remainingQuantity, 0),
+                )}{' '}
+                عدد)
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Add Part Form */}
         <form
           onSubmit={handleAddPart}
-          className="p-5 bg-slate-50/80 dark:bg-slate-950/40 border-b border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end"
+          className="p-5 bg-slate-50/80 dark:bg-slate-950/40 border-b border-slate-200 dark:border-slate-800 space-y-3"
         >
-          <div className="lg:col-span-2">
-            <label
-              htmlFor="pp-part"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-            >
-              انتخاب قطعه
-            </label>
-            <select
-              id="pp-part"
-              value={partId}
-              onChange={(e) => setPartId(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-3 py-2 text-sm"
-            >
-              <option value="">— انتخاب قطعه —</option>
-              {allParts.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} (آزاد: {toPersianDigits(p.quantityFree)})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label
-              htmlFor="pp-org"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-            >
-              سازمان مبدأ
-            </label>
-            <select
-              id="pp-org"
-              value={orgId}
-              onChange={(e) => setOrgId(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-3 py-2 text-sm"
-            >
-              <option value="">همه سازمان‌ها</option>
-              {orgs.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label
-              htmlFor="pp-qty"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-            >
-              تعداد
-            </label>
-            <input
-              id="pp-qty"
-              type="number"
-              min="1"
-              value={qtyUsed}
-              onChange={(e) => setQtyUsed(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-3 py-2 text-sm font-mono tabular-nums"
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+            <div className="lg:col-span-2">
+              <label
+                htmlFor="pp-part"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                جستجو و انتخاب قطعه
+              </label>
+              <ProjectPartCombobox
+                allParts={allParts}
+                invoiceParts={invoiceParts}
+                selectedPartId={partId ? Number(partId) : null}
+                selectedInvoiceId={selectedInvoiceId}
+                onSelect={handleSelectPartChoice}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="pp-org"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                سازمان مبدأ
+              </label>
+              <select
+                id="pp-org"
+                value={orgId}
+                onChange={(e) => setOrgId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-3 py-2 text-sm"
+              >
+                <option value="">همه سازمان‌ها</option>
+                {orgs.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label
+                htmlFor="pp-qty"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                تعداد
+              </label>
+              <input
+                id="pp-qty"
+                type="number"
+                min="1"
+                value={qtyUsed}
+                onChange={(e) => setQtyUsed(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-sepia-card dark:bg-slate-900 px-3 py-2 text-sm font-mono tabular-nums"
+              />
+            </div>
+            <JalaliDateInput
+              id="pp-date"
+              label="تاریخ اختصاص"
+              value={dateAssigned}
+              onChange={setDateAssigned}
             />
+            <button
+              type="submit"
+              disabled={busy}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg bg-blue-700 hover:bg-blue-800 text-white whitespace-nowrap disabled:opacity-60"
+            >
+              <Plus size={15} />
+              <span>افزودن قطعه</span>
+            </button>
           </div>
-          <JalaliDateInput
-            id="pp-date"
-            label="تاریخ اختصاص"
-            value={dateAssigned}
-            onChange={setDateAssigned}
-          />
-          <button
-            type="submit"
-            disabled={busy}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg bg-blue-700 hover:bg-blue-800 text-white whitespace-nowrap disabled:opacity-60"
-          >
-            <Plus size={15} />
-            <span>افزودن قطعه</span>
-          </button>
+
+          {activeSelectedInvoiceEntry && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-[#d6b17b] dark:border-[#70502c] bg-[#fdf5e6] dark:bg-[#2f2317] text-xs text-[#6d4214] dark:text-[#f2c894]">
+              <span className="inline-flex items-center gap-1.5 tabular-nums">
+                <Receipt size={13} />
+                <span>
+                  کسر مستقیم از{' '}
+                  <strong className="font-mono">
+                    فاکتور #{toPersianDigits(activeSelectedInvoiceEntry.invoiceId)}
+                  </strong>{' '}
+                  ({activeSelectedInvoiceEntry.organizationName}) — باقی‌مانده در فاکتور:{' '}
+                  <strong>
+                    {toPersianDigits(activeSelectedInvoiceEntry.remainingQuantity)} از{' '}
+                    {toPersianDigits(activeSelectedInvoiceEntry.invoiceQuantity)}
+                  </strong>{' '}
+                  عدد
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedInvoiceId(null)}
+                className="text-[11px] underline hover:opacity-80"
+              >
+                تغییر به موجودی عمومی
+              </button>
+            </div>
+          )}
         </form>
 
         {/* Parts List */}
@@ -414,7 +554,17 @@ export function ProjectDetailView({
                       )}
                     </td>
                     <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
-                      {pp.organizationName || '—'}
+                      <div>{pp.organizationName || '—'}</div>
+                      {pp.invoiceId && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenInvoice(pp.invoiceId!)}
+                          className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-mono text-[#8b5e3c] dark:text-[#e3b583] hover:underline"
+                        >
+                          <Receipt size={11} />
+                          <span>فاکتور #{toPersianDigits(pp.invoiceId)}</span>
+                        </button>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-left tabular-nums">
                       <span>{toPersianDigits(pp.quantityUsed)}</span>
@@ -483,14 +633,27 @@ export function ProjectDetailView({
               ({toPersianDigits(invoices.length)})
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setAssignInvoicesOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-[#8b5e3c] hover:bg-[#724b2e] text-white transition-colors whitespace-nowrap"
-          >
-            <Plus size={14} />
-            <span>اختصاص فاکتور به پروژه</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {remainingInvoiceParts.length > 0 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleAllocateInvoiceParts()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#b98344] dark:border-[#a06d33] bg-[#fdf4e3] dark:bg-[#3a2a19] text-[#6d4214] dark:text-[#f3cc9b] hover:bg-[#f7e5c5] dark:hover:bg-[#49341e] transition-colors whitespace-nowrap disabled:opacity-60"
+              >
+                <PackagePlus size={14} />
+                <span>تخصیص همه قطعات فاکتورها</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAssignInvoicesOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-[#8b5e3c] hover:bg-[#724b2e] text-white transition-colors whitespace-nowrap"
+            >
+              <Plus size={14} />
+              <span>اختصاص فاکتور به پروژه</span>
+            </button>
+          </div>
         </div>
 
         {invoices.length === 0 ? (
@@ -517,68 +680,100 @@ export function ProjectDetailView({
                     <th className="text-right py-3 px-4 font-medium">سازمان / تأمین‌کننده</th>
                     <th className="text-right py-3 px-4 font-medium">تاریخ فاکتور</th>
                     <th className="text-right py-3 px-4 font-medium">وضعیت</th>
-                    <th className="text-left py-3 px-4 font-medium">تعداد ردیف</th>
+                    <th className="text-left py-3 px-4 font-medium">وضعیت تخصیص قطعات</th>
                     <th className="text-left py-3 px-4 font-medium">مبلغ کل</th>
                     <th className="text-left py-3 px-5 font-medium">عملیات</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {invoices.map((inv) => (
-                    <tr key={inv.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
-                      <td className="py-3 px-5 font-mono text-xs tabular-nums">
-                        <button
-                          type="button"
-                          onClick={() => onOpenInvoice(inv.id)}
-                          className="font-bold text-blue-700 dark:text-blue-400 hover:underline"
-                        >
-                          #{toPersianDigits(inv.id)}
-                        </button>
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-slate-900 dark:text-white">
-                          {inv.organizationName}
-                        </div>
-                        {inv.notes && (
-                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-xs">
-                            {inv.notes}
+                  {invoices.map((inv) => {
+                    const prog = invoiceProgressMap.get(inv.id);
+                    const hasRemaining = prog ? prog.remaining > 0 : false;
+                    return (
+                      <tr key={inv.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                        <td className="py-3 px-5 font-mono text-xs tabular-nums">
+                          <button
+                            type="button"
+                            onClick={() => onOpenInvoice(inv.id)}
+                            className="font-bold text-blue-700 dark:text-blue-400 hover:underline"
+                          >
+                            #{toPersianDigits(inv.id)}
+                          </button>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-medium text-slate-900 dark:text-white">
+                            {inv.organizationName}
                           </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-xs tabular-nums text-slate-600 dark:text-slate-300">
-                        {inv.invoiceDate || '—'}
-                      </td>
-                      <td className="py-3 px-4 text-xs">
-                        <span
-                          className={
-                            inv.received
-                              ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
-                              : 'text-amber-700 dark:text-amber-400 font-semibold'
-                          }
-                        >
-                          {inv.received ? 'دریافت‌شده' : 'در انتظار دریافت'}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-left tabular-nums">
-                        {toPersianDigits(inv.itemCount)}
-                      </td>
-                      <td className="py-3 px-4 text-left font-mono text-xs font-semibold tabular-nums">
-                        {formatMoney(inv.totalAmount)} ت
-                      </td>
-                      <td className="py-3 px-5 text-left">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleUnlinkInvoice(inv.id)}
-                          aria-label={`لغو اختصاص فاکتور شماره ${inv.id} از پروژه`}
-                          title="لغو اختصاص از پروژه (فاکتور حذف نمی‌شود)"
-                          className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded-md text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                        >
-                          <Unlink size={13} />
-                          <span>جدا کردن</span>
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                          {inv.notes && (
+                            <div className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-xs">
+                              {inv.notes}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                          {inv.invoiceDate || '—'}
+                        </td>
+                        <td className="py-3 px-4 text-xs">
+                          <span
+                            className={
+                              inv.received
+                                ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                : 'text-amber-700 dark:text-amber-400 font-semibold'
+                            }
+                          >
+                            {inv.received ? 'دریافت‌شده' : 'در انتظار دریافت'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-left text-xs tabular-nums">
+                          {prog && prog.total > 0 ? (
+                            prog.remaining === 0 ? (
+                              <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                                کامل ({toPersianDigits(prog.allocated)}/{toPersianDigits(prog.total)})
+                              </span>
+                            ) : (
+                              <span className="text-[#8b5e3c] dark:text-[#e5c199] font-medium">
+                                {toPersianDigits(prog.allocated)} از {toPersianDigits(prog.total)} عدد
+                              </span>
+                            )
+                          ) : (
+                            <span className="text-slate-400">
+                              {toPersianDigits(inv.itemCount)} ردیف
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-left font-mono text-xs font-semibold tabular-nums">
+                          {formatMoney(inv.totalAmount)} ت
+                        </td>
+                        <td className="py-3 px-5 text-left">
+                          <div className="inline-flex items-center gap-1.5">
+                            {hasRemaining && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleAllocateInvoiceParts([inv.id])}
+                                title="افزودن و تخصیص همه قطعات باقی‌مانده این فاکتور به پروژه"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md border border-[#c8b89a] dark:border-[#5c4330] bg-[#f7ebd4] dark:bg-[#3a2a19] text-[#6d4214] dark:text-[#f3cc9b] hover:bg-[#efdbb7] dark:hover:bg-[#49341e] whitespace-nowrap"
+                              >
+                                <PackagePlus size={13} />
+                                <span>تخصیص قطعات</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleUnlinkInvoice(inv.id)}
+                              aria-label={`لغو اختصاص فاکتور شماره ${inv.id} از پروژه`}
+                              title="لغو اختصاص از پروژه (فاکتور حذف نمی‌شود)"
+                              className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded-md text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 whitespace-nowrap"
+                            >
+                              <Unlink size={13} />
+                              <span>جدا کردن</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -703,6 +898,30 @@ export function ProjectDetailView({
         />
       )}
 
+      {completeNoReturnOpen && (
+        <CompleteWithoutReturnModal
+          projectId={project.id}
+          projectName={project.name}
+          activePartUnits={project.activePartUnits}
+          remainingInvoiceParts={remainingInvoiceParts}
+          onClose={() => setCompleteNoReturnOpen(false)}
+          onCompleted={async (allocatedUnits, skippedParts) => {
+            setCompleteNoReturnOpen(false);
+            await onRefresh();
+            const allocText =
+              allocatedUnits > 0
+                ? ` و ${toPersianDigits(allocatedUnits)} عدد از قطعات باقی‌مانده فاکتورها از موجودی کل کسر شد.`
+                : ' (بدون برگشت قطعه به انبار).';
+            const skipText =
+              skippedParts.length > 0
+                ? ` (${toPersianDigits(skippedParts.length)} مورد موجودی آزاد کافی نداشت)`
+                : '';
+            onToast('success', `پروژه با تحویل کامل قطعات به اتمام رسید${allocText}${skipText}`);
+          }}
+          onError={(msg) => onToast('error', msg)}
+        />
+      )}
+
       {assignInvoicesOpen && (
         <AssignInvoicesModal
           projectId={project.id}
@@ -710,15 +929,19 @@ export function ProjectDetailView({
           allInvoices={allInvoices}
           initialInvoiceIds={invoices.map((i) => i.id)}
           onClose={() => setAssignInvoicesOpen(false)}
-          onSaved={async (count) => {
+          onSaved={async (count, allocatedUnits) => {
             setAssignInvoicesOpen(false);
             await onRefresh();
-            onToast(
-              'success',
-              count > 0
-                ? `${toPersianDigits(count)} فاکتور به پروژه اختصاص داده شد.`
-                : 'تمام فاکتورهای پروژه جدا شدند.',
-            );
+            if (count === 0) {
+              onToast('success', 'تمام فاکتورهای پروژه جدا شدند.');
+            } else if (allocatedUnits > 0) {
+              onToast(
+                'success',
+                `${toPersianDigits(count)} فاکتور اختصاص یافت و ${toPersianDigits(allocatedUnits)} عدد از قطعات آن‌ها به پروژه تخصیص داده شد.`,
+              );
+            } else {
+              onToast('success', `${toPersianDigits(count)} فاکتور به پروژه اختصاص داده شد.`);
+            }
           }}
           onError={(msg) => onToast('error', msg)}
         />
@@ -879,6 +1102,174 @@ function CompleteProjectModal({
   );
 }
 
+function CompleteWithoutReturnModal({
+  projectId,
+  projectName,
+  activePartUnits,
+  remainingInvoiceParts,
+  onClose,
+  onCompleted,
+  onError,
+}: {
+  projectId: number;
+  projectName: string;
+  activePartUnits: number;
+  remainingInvoiceParts: ProjectInvoicePartSummary[];
+  onClose: () => void;
+  onCompleted: (allocatedUnits: number, skippedParts: SkippedInvoiceAllocation[]) => Promise<void>;
+  onError: (msg: string) => void;
+}) {
+  const [completedAt, setCompletedAt] = useState(jalaliTodayStr());
+  const [deductRemaining, setDeductRemaining] = useState(remainingInvoiceParts.length > 0);
+  const [saving, setSaving] = useState(false);
+
+  const totalRemainingUnits = useMemo(
+    () => remainingInvoiceParts.reduce((s, ip) => s + ip.remainingQuantity, 0),
+    [remainingInvoiceParts],
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [saving, onClose]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const res = await api.completeProject(projectId, {
+        completedAt,
+        returns: [],
+        deductRemainingInvoiceParts: deductRemaining,
+      });
+      await onCompleted(res.allocatedUnits ?? 0, res.skippedParts ?? []);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'خطا در اتمام پروژه');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-[2px] p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="complete-noreturn-title"
+    >
+      <div className="w-full max-w-xl max-h-[88vh] flex flex-col rounded-xl border border-[#c8b89a] dark:border-[#4d3729] bg-[#faf7f2] dark:bg-[#241a13] shadow-xl overflow-hidden">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#c8b89a] dark:border-[#4d3729]">
+          <div className="flex items-center gap-2">
+            <PackageCheck size={18} className="text-[#9a5f26] dark:text-[#e5b57e]" />
+            <h2
+              id="complete-noreturn-title"
+              className="text-base font-bold text-slate-900 dark:text-white"
+            >
+              اتمام پروژه «{projectName}» بدون بازگشت قطعات
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="بستن پنجره اتمام بدون بازگشت"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-5 overflow-y-auto">
+          <div className="rounded-lg border border-[#d9be94] dark:border-[#634829] bg-[#fdf5e6] dark:bg-[#2f2317] p-4 text-xs sm:text-sm text-[#5c3d1e] dark:text-[#f0cda1] leading-relaxed">
+            پروژه با وضعیت <strong>تحویل کامل / تمام‌شده</strong> ثبت می‌شود و هیچ قطعه‌ای به انبار
+            برنمی‌گردد.{' '}
+            {activePartUnits > 0 && (
+              <span>
+                (<strong>{toPersianDigits(activePartUnits)} عدد</strong> قطعه فعلی پروژه مصرف‌شده
+                باقی می‌ماند.)
+              </span>
+            )}
+          </div>
+
+          <JalaliDateInput
+            id="comp-noreturn-date"
+            label="تاریخ اتمام و تحویل پروژه"
+            value={completedAt}
+            onChange={setCompletedAt}
+          />
+
+          {remainingInvoiceParts.length > 0 && (
+            <div className="space-y-2.5 rounded-lg border border-[#c8b89a] dark:border-[#4d3729] bg-[#f4ede0]/70 dark:bg-[#1e150f] p-4">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={deductRemaining}
+                  onChange={(e) => setDeductRemaining(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-[#8b5e3c] text-[#9a5f26] focus:ring-[#9a5f26]"
+                />
+                <div className="text-xs sm:text-sm">
+                  <div className="font-semibold text-slate-900 dark:text-white">
+                    کسر کامل باقی‌مانده قطعات فاکتورهای متصل از موجودی کل انبار (
+                    {toPersianDigits(totalRemainingUnits)} عدد)
+                  </div>
+                  <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                    تمام اقلام زیر از فاکتورهای این پروژه به پروژه تخصیص یافته و از موجودی آزاد شما
+                    کم می‌شوند:
+                  </div>
+                </div>
+              </label>
+
+              {deductRemaining && (
+                <div className="mt-2 max-h-48 overflow-y-auto divide-y divide-[#e4dac8] dark:divide-[#3a2a1f] rounded-md border border-[#ddd1bc] dark:border-[#3c2b20] bg-[#faf7f2] dark:bg-[#241a13]">
+                  {remainingInvoiceParts.map((ip) => (
+                    <div
+                      key={`${ip.invoiceId}-${ip.partId}`}
+                      className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-slate-900 dark:text-white truncate">
+                          {ip.partName}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                          فاکتور #{toPersianDigits(ip.invoiceId)} · {ip.organizationName} (آزاد کل:{' '}
+                          {toPersianDigits(ip.freeTotal)})
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-mono font-bold text-[#7c4d1e] dark:text-[#eab97f] tabular-nums">
+                        −{toPersianDigits(ip.remainingQuantity)} عدد
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={saving}
+              className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700"
+            >
+              انصراف
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 text-sm font-medium rounded-lg bg-[#9a5f26] hover:bg-[#7d4b1c] text-white disabled:opacity-60"
+            >
+              {saving ? 'در حال ثبت…' : 'تأیید اتمام و تحویل کامل'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 function AssignInvoicesModal({
   projectId,
   projectName,
@@ -893,10 +1284,11 @@ function AssignInvoicesModal({
   allInvoices: InvoiceSummary[];
   initialInvoiceIds: number[];
   onClose: () => void;
-  onSaved: (count: number) => Promise<void>;
+  onSaved: (count: number, allocatedUnits: number) => Promise<void>;
   onError: (msg: string) => void;
 }) {
   const [selectedIds, setSelectedIds] = useState<number[]>(() => [...initialInvoiceIds]);
+  const [autoAllocateParts, setAutoAllocateParts] = useState(true);
   const [query, setQuery] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -940,8 +1332,10 @@ function AssignInvoicesModal({
     e.preventDefault();
     setSaving(true);
     try {
-      await api.setProjectInvoices(projectId, selectedIds);
-      await onSaved(selectedIds.length);
+      const res = await api.setProjectInvoices(projectId, selectedIds, {
+        autoAllocateParts,
+      });
+      await onSaved(selectedIds.length, res.allocationSummary?.allocatedUnits ?? 0);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'خطا در ذخیره فاکتورهای پروژه');
     } finally {
@@ -1060,6 +1454,21 @@ function AssignInvoicesModal({
                 );
               })
             )}
+          </div>
+
+          <div className="px-6 py-3 border-t border-[#e4dac8] dark:border-[#3c2b20] bg-[#f7ebd4]/55 dark:bg-[#2d2116]/70">
+            <label className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-800 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={autoAllocateParts}
+                onChange={(e) => setAutoAllocateParts(e.target.checked)}
+                className="h-4 w-4 rounded border-[#8b5e3c] text-[#8b5e3c] focus:ring-[#8b5e3c]"
+              />
+              <span>
+                <strong>تخصیص خودکار کل قطعات فاکتورهای انتخاب‌شده</strong> به پروژه (در صورت عدم
+                استفاده، بعداً قابل برگشت یا حذف است)
+              </span>
+            </label>
           </div>
 
           <div className="px-6 py-4 border-t border-[#c8b89a] dark:border-[#4d3729] bg-[#ede5d4]/60 dark:bg-[#2e2219] flex flex-wrap items-center justify-between gap-3">

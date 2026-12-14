@@ -278,7 +278,78 @@ class TestFlaskApi(unittest.TestCase):
         self.assertEqual(st.status_code, 200)
         self.assertEqual(st.get_json()["project"]["invoiceCount"], 1)
 
+    def test_project_invoice_allocation_and_complete_without_return(self):
+        org = self.client.post("/api/organizations", json={"name": "فروشگاه پروژه"}).get_json()
+        p1 = self.client.post("/api/parts", json={"name": "برد RP2040"}).get_json()
+        p2 = self.client.post("/api/parts", json={"name": "خازن ۱۰۰uF"}).get_json()
+
+        inv = self.client.post(
+            "/api/invoices",
+            json={
+                "organizationId": org["id"],
+                "items": [
+                    {"partId": p1["id"], "quantity": 3, "unitPrice": 200000},
+                    {"partId": p2["id"], "quantity": 4, "unitPrice": 10000},
+                ],
+            },
+        ).get_json()["invoice"]
+
+        proj = self.client.post("/api/projects", json={"name": "دستگاه تحویلی"}).get_json()
+
+        # Assign invoice without auto-allocate
+        linked = self.client.put(
+            f"/api/projects/{proj['id']}/invoices",
+            json={"invoiceIds": [inv["id"]], "autoAllocateParts": False},
+        ).get_json()
+        self.assertEqual(len(linked["invoiceParts"]), 2)
+
+        # Allocate 1 unit of p1 directly from the invoice
+        pp = self.client.post(
+            f"/api/projects/{proj['id']}/parts",
+            json={"partId": p1["id"], "quantityUsed": 1, "invoiceId": inv["id"]},
+        )
+        self.assertEqual(pp.status_code, 201)
+        self.assertEqual(pp.get_json()["invoiceId"], inv["id"])
+        self.assertEqual(pp.get_json()["organizationId"], org["id"])
+
+        # Complete project without returning parts + deductRemainingInvoiceParts
+        comp = self.client.post(
+            f"/api/projects/{proj['id']}/complete",
+            json={"returns": [], "deductRemainingInvoiceParts": True},
+        )
+        self.assertEqual(comp.status_code, 200)
+        comp_data = comp.get_json()
+        self.assertEqual(comp_data["project"]["status"], "completed")
+        self.assertEqual(comp_data["returnedTotal"], 0)
+        self.assertEqual(comp_data["allocatedUnits"], 6)
+
+        # Free stock should be 0 for both parts
+        self.assertEqual(self.client.get(f"/api/parts/{p1['id']}").get_json()["part"]["quantityFree"], 0)
+        self.assertEqual(self.client.get(f"/api/parts/{p2['id']}").get_json()["part"]["quantityFree"], 0)
+
+        # Test auto-allocate + bulk allocate endpoint
+        inv2 = self.client.post(
+            "/api/invoices",
+            json={
+                "organizationId": org["id"],
+                "items": [{"partId": p1["id"], "quantity": 2, "unitPrice": 200000}],
+            },
+        ).get_json()["invoice"]
+        proj2 = self.client.post("/api/projects", json={"name": "پروژه خودکار"}).get_json()
+        auto = self.client.put(
+            f"/api/projects/{proj2['id']}/invoices",
+            json={"invoiceIds": [inv2["id"]], "autoAllocateParts": True},
+        )
+        self.assertEqual(auto.status_code, 200)
+        self.assertEqual(auto.get_json()["allocationSummary"]["allocatedUnits"], 2)
+
+        # Idempotent bulk allocate returns 0
+        again = self.client.post(f"/api/projects/{proj2['id']}/allocate-invoice-parts", json={})
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(again.get_json()["allocatedUnits"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
+
 

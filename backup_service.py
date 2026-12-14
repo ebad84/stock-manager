@@ -93,6 +93,7 @@ def build_export_payload(options: Dict[str, bool]) -> Dict[str, Any]:
                             "part_ref": pp.part_id,
                             "part_name": pp.part.name if pp.part else "",
                             "organization_name": pp.organization.name if pp.organization else None,
+                            "invoice_ref": pp.invoice_id,
                             "quantity_used": pp.quantity_used,
                             "quantity_returned": pp.quantity_returned,
                             "date_assigned": pp.date_assigned,
@@ -419,11 +420,13 @@ def restore_backup_payload(
             if not p_obj:
                 continue
             org = org_by_name.get(str(pp_data.get("organization_name") or ""))
+            inv_obj = inv_by_ref.get(pp_data.get("invoice_ref"))
             db.session.add(
                 ProjectPart(
                     project_id=proj.id,
                     part_id=p_obj.id,
                     organization_id=org.id if org else None,
+                    invoice_id=inv_obj.id if inv_obj else None,
                     quantity_used=int(pp_data.get("quantity_used") or 1),
                     quantity_returned=int(pp_data.get("quantity_returned") or 0),
                     date_assigned=str(pp_data.get("date_assigned") or ""),

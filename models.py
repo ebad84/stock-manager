@@ -170,6 +170,7 @@ class ProjectPart(db.Model):
     project_id = db.Column(db.Integer, db.ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
     part_id = db.Column(db.Integer, db.ForeignKey("parts.id", ondelete="CASCADE"), nullable=False, index=True)
     organization_id = db.Column(db.Integer, db.ForeignKey("organizations.id", ondelete="SET NULL"), nullable=True)
+    invoice_id = db.Column(db.Integer, db.ForeignKey("invoices.id", ondelete="SET NULL"), nullable=True)
     quantity_used = db.Column(db.Integer, nullable=False, default=1)
     quantity_returned = db.Column(db.Integer, nullable=False, default=0)
     date_assigned = db.Column(db.String(40), default="", nullable=False)
@@ -346,6 +347,7 @@ def project_part_view_dto(pp: ProjectPart) -> Dict[str, Any]:
         "projectId": pp.project_id,
         "partId": pp.part_id,
         "organizationId": pp.organization_id,
+        "invoiceId": pp.invoice_id,
         "quantityUsed": pp.quantity_used,
         "quantityReturned": pp.quantity_returned,
         "dateAssigned": pp.date_assigned,
@@ -459,6 +461,48 @@ def project_summary_dto(proj: Project) -> Dict[str, Any]:
     }
 
 
+def project_invoice_parts_dto(proj: Project) -> List[Dict[str, Any]]:
+    linked_invs = sorted(proj.invoices, key=lambda i: i.id, reverse=True)
+    result: List[Dict[str, Any]] = []
+    for inv in linked_invs:
+        org_name = inv.organization.name if inv.organization else "—"
+        qty_by_part: Dict[int, int] = {}
+        part_objs: Dict[int, Part] = {}
+        for it in inv.items:
+            if it.part_id is not None and it.part is not None:
+                qty_by_part[it.part_id] = qty_by_part.get(it.part_id, 0) + it.quantity
+                part_objs[it.part_id] = it.part
+
+        for pid, inv_qty in qty_by_part.items():
+            part = part_objs[pid]
+            allocated_qty = sum(
+                max(0, pp.quantity_used - pp.quantity_returned)
+                for pp in proj.parts
+                if pp.invoice_id == inv.id and pp.part_id == pid
+            )
+            org_rows = part_org_stock(part)
+            org_row = next((r for r in org_rows if r["organizationId"] == inv.organization_id), None)
+            free_in_org = org_row["free"] if org_row else 0
+            free_total = part_summary_dto(part)["quantityFree"]
+            result.append(
+                {
+                    "invoiceId": inv.id,
+                    "invoiceDate": inv.invoice_date or "",
+                    "organizationId": inv.organization_id,
+                    "organizationName": org_name,
+                    "partId": part.id,
+                    "partName": part.name,
+                    "partImagePath": part.image_path,
+                    "invoiceQuantity": inv_qty,
+                    "allocatedQuantity": allocated_qty,
+                    "remainingQuantity": max(0, inv_qty - allocated_qty),
+                    "freeInOrg": max(0, free_in_org),
+                    "freeTotal": max(0, free_total),
+                }
+            )
+    return result
+
+
 def project_detail_dto(proj: Project) -> Dict[str, Any]:
     linked_invs = sorted(proj.invoices, key=lambda i: i.id, reverse=True)
     return {
@@ -466,6 +510,7 @@ def project_detail_dto(proj: Project) -> Dict[str, Any]:
         "parts": [project_part_view_dto(pp) for pp in sorted(proj.parts, key=lambda x: x.id, reverse=True)],
         "images": [img.to_dto() for img in sorted(proj.images, key=lambda x: x.id, reverse=True)],
         "invoices": [invoice_summary_dto(inv) for inv in linked_invs],
+        "invoiceParts": project_invoice_parts_dto(proj),
     }
 
 

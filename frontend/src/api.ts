@@ -1,4 +1,5 @@
 import type {
+  AllocateInvoicePartsResult,
   BackupLog,
   DashboardDTO,
   ExtractedInvoiceDTO,
@@ -19,6 +20,7 @@ import type {
   ProjectStatus,
   ProjectSummary,
   PurchaseView,
+  SkippedInvoiceAllocation,
   Tag,
   TagSummary,
 } from './lib/types';
@@ -234,6 +236,7 @@ export const api = {
     payload: {
       partId: number;
       organizationId?: number | null;
+      invoiceId?: number | null;
       quantityUsed: number;
       dateAssigned?: string;
       notes?: string;
@@ -257,12 +260,19 @@ export const api = {
     payload: {
       completedAt?: string;
       returns: Array<{ projectPartId: number; quantityReturn: number }>;
+      deductRemainingInvoiceParts?: boolean;
     },
   ) =>
-    request<{ project: ProjectSummary; returnedTotal: number }>(
-      `/api/projects/${projectId}/complete`,
-      { method: 'POST', body: JSON.stringify(payload) },
-    ),
+    request<{
+      project: ProjectSummary;
+      returnedTotal: number;
+      allocatedLines?: number;
+      allocatedUnits?: number;
+      skippedParts?: SkippedInvoiceAllocation[];
+    }>(`/api/projects/${projectId}/complete`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   addProjectImage: (projectId: number, payload: { imageDataUrl: string; caption?: string }) =>
     request<ProjectImage>(`/api/projects/${projectId}/images`, {
       method: 'POST',
@@ -270,18 +280,58 @@ export const api = {
     }),
   removeProjectImage: (projectId: number, imageId: number) =>
     request<{ ok: true }>(`/api/projects/${projectId}/images/${imageId}`, { method: 'DELETE' }),
-  setProjectInvoices: (projectId: number, invoiceIds: number[]) =>
-    request<ProjectDetailDTO>(`/api/projects/${projectId}/invoices`, {
+  setProjectInvoices: (
+    projectId: number,
+    invoiceIds: number[],
+    options?: { autoAllocateParts?: boolean; dateAssigned?: string },
+  ) =>
+    request<
+      ProjectDetailDTO & {
+        allocationSummary?: {
+          allocatedLines: number;
+          allocatedUnits: number;
+          skippedParts: SkippedInvoiceAllocation[];
+        };
+      }
+    >(`/api/projects/${projectId}/invoices`, {
       method: 'PUT',
-      body: JSON.stringify({ invoiceIds }),
+      body: JSON.stringify({
+        invoiceIds,
+        autoAllocateParts: Boolean(options?.autoAllocateParts),
+        dateAssigned: options?.dateAssigned,
+      }),
     }),
-  addProjectInvoices: (projectId: number, invoiceIds: number[]) =>
-    request<ProjectDetailDTO>(`/api/projects/${projectId}/invoices`, {
+  addProjectInvoices: (
+    projectId: number,
+    invoiceIds: number[],
+    options?: { autoAllocateParts?: boolean; dateAssigned?: string },
+  ) =>
+    request<
+      ProjectDetailDTO & {
+        allocationSummary?: {
+          allocatedLines: number;
+          allocatedUnits: number;
+          skippedParts: SkippedInvoiceAllocation[];
+        };
+      }
+    >(`/api/projects/${projectId}/invoices`, {
       method: 'POST',
-      body: JSON.stringify({ invoiceIds }),
+      body: JSON.stringify({
+        invoiceIds,
+        autoAllocateParts: Boolean(options?.autoAllocateParts),
+        dateAssigned: options?.dateAssigned,
+      }),
+    }),
+  allocateProjectInvoiceParts: (
+    projectId: number,
+    payload?: { invoiceIds?: number[]; dateAssigned?: string },
+  ) =>
+    request<AllocateInvoicePartsResult>(`/api/projects/${projectId}/allocate-invoice-parts`, {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
     }),
   removeProjectInvoice: (projectId: number, invoiceId: number) =>
-    request<{ ok: true }>(`/api/projects/${projectId}/invoices/${invoiceId}`, {
+    request<ProjectDetailDTO>(`/api/projects/${projectId}/invoices/${invoiceId}`, {
       method: 'DELETE',
     }),
 

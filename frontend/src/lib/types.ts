@@ -88,6 +88,7 @@ export interface ProjectPart {
   projectId: number;
   partId: number;
   organizationId: number | null;
+  invoiceId?: number | null;
   quantityUsed: number;
   quantityReturned: number;
   dateAssigned: string;
@@ -274,11 +275,43 @@ export interface ProjectSummary extends Project {
   invoicesTotalCost: number;
 }
 
+export interface ProjectInvoicePartSummary {
+  invoiceId: number;
+  invoiceDate: string;
+  organizationId: number;
+  organizationName: string;
+  partId: number;
+  partName: string;
+  partImagePath: string | null;
+  invoiceQuantity: number;
+  allocatedQuantity: number;
+  remainingQuantity: number;
+  freeInOrg: number;
+  freeTotal: number;
+}
+
+export interface SkippedInvoiceAllocation {
+  invoiceId: number;
+  partId: number;
+  partName: string;
+  needed: number;
+  allocated: number;
+  reason: string;
+}
+
+export interface AllocateInvoicePartsResult {
+  detail: ProjectDetailDTO;
+  allocatedLines: number;
+  allocatedUnits: number;
+  skippedParts: SkippedInvoiceAllocation[];
+}
+
 export interface ProjectDetailDTO {
   project: ProjectSummary;
   parts: ProjectPartView[];
   images: ProjectImage[];
   invoices: InvoiceSummary[];
+  invoiceParts: ProjectInvoicePartSummary[];
 }
 
 export interface IdeaPartView extends IdeaPart {
@@ -365,6 +398,7 @@ export interface BackupDataPayload {
       part_ref?: number;
       part_name: string;
       organization_name: string | null;
+      invoice_ref?: number | null;
       quantity_used: number;
       quantity_returned: number;
       date_assigned: string;

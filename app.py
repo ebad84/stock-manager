@@ -50,6 +50,7 @@ from models import (
     part_org_stock,
     part_summary_dto,
     project_detail_dto,
+    project_invoice_parts_dto,
     project_part_view_dto,
     project_summary_dto,
     purchase_view_dto,
@@ -336,6 +337,17 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
 
     with app.app_context():
         db.create_all()
+        # Safe idempotent migration for existing SQLite databases upgrading without downtime
+        insp = db.inspect(db.engine)
+        if "project_parts" in insp.get_table_names():
+            pp_cols = {c["name"] for c in insp.get_columns("project_parts")}
+            if "invoice_id" not in pp_cols:
+                db.session.execute(
+                    db.text(
+                        "ALTER TABLE project_parts ADD COLUMN invoice_id INTEGER REFERENCES invoices(id) ON DELETE SET NULL"
+                    )
+                )
+                db.session.commit()
         seed_flag = os.environ.get("SEED_DEMO_DATA", "1").lower() in ("1", "true", "yes")
         if test_config and "SEED_DEMO_DATA" in test_config:
             seed_flag = bool(test_config["SEED_DEMO_DATA"])
@@ -1034,6 +1046,7 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
                         409,
                     )
         inv.projects = []
+        ProjectPart.query.filter_by(invoice_id=inv.id).update({"invoice_id": None})
         Purchase.query.filter_by(invoice_id=inv.id).delete()
         db.session.delete(inv)
         db.session.commit()
@@ -1108,6 +1121,103 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
         db.session.commit()
         return jsonify({"ok": True})
 
+    def _allocate_project_invoice_parts_helper(
+        proj: Project,
+        invoice_ids: Optional[List[int]] = None,
+        date_assigned: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        filter_set = set(invoice_ids) if invoice_ids else None
+        assigned_date = normalize_jalali_date(date_assigned) or jalali_today_str()
+        inv_parts = [
+            ip
+            for ip in project_invoice_parts_dto(proj)
+            if filter_set is None or ip["invoiceId"] in filter_set
+        ]
+
+        allocated_lines = 0
+        allocated_units = 0
+        skipped_parts: List[Dict[str, Any]] = []
+
+        for ip in inv_parts:
+            remaining = ip["remainingQuantity"]
+            if remaining <= 0:
+                continue
+            part = db.session.get(Part, ip["partId"])
+            if not part:
+                continue
+
+            needed = remaining
+            taken_for_entry = 0
+
+            # 1. Prefer stock from invoice organization
+            org_rows = part_org_stock(part)
+            org_row = next((r for r in org_rows if r["organizationId"] == ip["organizationId"]), None)
+            free_org = max(0, org_row["free"] if org_row else 0)
+            take_org = min(needed, free_org)
+            if take_org > 0:
+                db.session.add(
+                    ProjectPart(
+                        project_id=proj.id,
+                        part_id=part.id,
+                        organization_id=ip["organizationId"],
+                        invoice_id=ip["invoiceId"],
+                        quantity_used=take_org,
+                        quantity_returned=0,
+                        date_assigned=assigned_date,
+                        notes="",
+                    )
+                )
+                db.session.flush()
+                db.session.expire(part, ["project_parts"])
+                needed -= take_org
+                taken_for_entry += take_org
+                allocated_lines += 1
+                allocated_units += take_org
+
+            # 2. Fallback to general free stock
+            if needed > 0:
+                free_total = max(0, part_summary_dto(part)["quantityFree"])
+                take_general = min(needed, free_total)
+                if take_general > 0:
+                    db.session.add(
+                        ProjectPart(
+                            project_id=proj.id,
+                            part_id=part.id,
+                            organization_id=None,
+                            invoice_id=ip["invoiceId"],
+                            quantity_used=take_general,
+                            quantity_returned=0,
+                            date_assigned=assigned_date,
+                            notes="",
+                        )
+                    )
+                    db.session.flush()
+                    db.session.expire(part, ["project_parts"])
+                    needed -= take_general
+                    taken_for_entry += take_general
+                    allocated_lines += 1
+                    allocated_units += take_general
+
+            if needed > 0:
+                skipped_parts.append(
+                    {
+                        "invoiceId": ip["invoiceId"],
+                        "partId": ip["partId"],
+                        "partName": ip["partName"],
+                        "needed": remaining,
+                        "allocated": taken_for_entry,
+                        "reason": "موجودی آزاد در انبار کافی نیست",
+                    }
+                )
+
+        db.session.flush()
+        db.session.expire(proj, ["parts"])
+        return {
+            "allocatedLines": allocated_lines,
+            "allocatedUnits": allocated_units,
+            "skippedParts": skipped_parts,
+        }
+
     @app.put("/api/projects/<int:project_id>/invoices")
     def api_set_project_invoices(project_id: int):
         proj = db.session.get(Project, project_id)
@@ -1119,8 +1229,19 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
             raise ApiError("فهرست شناسه فاکتورها نامعتبر است.", 400)
         ids = [int(x) for x in raw_ids if str(x).isdigit()]
         proj.invoices = Invoice.query.filter(Invoice.id.in_(ids)).all() if ids else []
+        db.session.flush()
+
+        alloc_summary = None
+        if body.get("autoAllocateParts") and ids:
+            alloc_summary = _allocate_project_invoice_parts_helper(
+                proj, invoice_ids=ids, date_assigned=body.get("dateAssigned")
+            )
+
         db.session.commit()
-        return jsonify(project_detail_dto(proj))
+        dto = project_detail_dto(proj)
+        if alloc_summary is not None:
+            dto["allocationSummary"] = alloc_summary
+        return jsonify(dto)
 
     @app.post("/api/projects/<int:project_id>/invoices")
     def api_add_project_invoices(project_id: int):
@@ -1140,8 +1261,33 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
             if inv.id not in existing_ids:
                 proj.invoices.append(inv)
                 existing_ids.add(inv.id)
+        db.session.flush()
+
+        alloc_summary = None
+        if body.get("autoAllocateParts") and ids:
+            alloc_summary = _allocate_project_invoice_parts_helper(
+                proj, invoice_ids=ids, date_assigned=body.get("dateAssigned")
+            )
+
         db.session.commit()
-        return jsonify(project_detail_dto(proj))
+        dto = project_detail_dto(proj)
+        if alloc_summary is not None:
+            dto["allocationSummary"] = alloc_summary
+        return jsonify(dto)
+
+    @app.post("/api/projects/<int:project_id>/allocate-invoice-parts")
+    def api_allocate_project_invoice_parts(project_id: int):
+        proj = db.session.get(Project, project_id)
+        if not proj:
+            raise ApiError("پروژه یافت نشد.", 404)
+        body = request.get_json(silent=True) or {}
+        raw_ids = body.get("invoiceIds")
+        ids = [int(x) for x in raw_ids if str(x).isdigit()] if isinstance(raw_ids, list) else None
+        summary = _allocate_project_invoice_parts_helper(
+            proj, invoice_ids=ids, date_assigned=body.get("dateAssigned")
+        )
+        db.session.commit()
+        return jsonify({"detail": project_detail_dto(proj), **summary})
 
     @app.delete("/api/projects/<int:project_id>/invoices/<int:invoice_id>")
     def api_remove_project_invoice(project_id: int, invoice_id: int):
@@ -1166,22 +1312,32 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
         qty_used = _parse_int(body.get("quantityUsed"), "تعداد", 1)
         org_id = body.get("organizationId")
         org_id_int = int(org_id) if org_id not in (None, "") else None
+        raw_inv_id = body.get("invoiceId")
+        inv_id_int = None
+        if raw_inv_id not in (None, ""):
+            inv_obj = db.session.get(Invoice, _parse_int(raw_inv_id, "فاکتور", 1))
+            if not inv_obj:
+                raise ApiError("فاکتور انتخاب‌شده یافت نشد.", 404)
+            inv_id_int = inv_obj.id
+            if org_id_int is None:
+                org_id_int = inv_obj.organization_id
 
         if org_id_int is not None:
             stock_rows = part_org_stock(part)
             row = next((r for r in stock_rows if r["organizationId"] == org_id_int), None)
             avail = row["free"] if row else 0
             if qty_used > avail:
-                raise ApiError(f"موجودی آزاد در این سازمان کافی نیست (موجود: {avail}).", 400)
+                raise ApiError(f"موجودی آزاد در این سازمان کافی نیست (موجود: {avail}).", 409)
         else:
             avail = part_summary_dto(part)["quantityFree"]
             if qty_used > avail:
-                raise ApiError(f"موجودی آزاد کافی نیست (موجود: {avail}).", 400)
+                raise ApiError(f"موجودی آزاد کافی نیست (موجود: {avail}).", 409)
 
         pp = ProjectPart(
             project_id=proj.id,
             part_id=part.id,
             organization_id=org_id_int,
+            invoice_id=inv_id_int,
             quantity_used=qty_used,
             quantity_returned=0,
             date_assigned=normalize_jalali_date(body.get("dateAssigned")) or jalali_today_str(),
@@ -1220,6 +1376,12 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
         if not proj:
             raise ApiError("پروژه یافت نشد.", 404)
         body = request.get_json(silent=True) or {}
+        completed_at = normalize_jalali_date(body.get("completedAt")) or jalali_today_str()
+
+        alloc_summary = {"allocatedLines": 0, "allocatedUnits": 0, "skippedParts": []}
+        if body.get("deductRemainingInvoiceParts"):
+            alloc_summary = _allocate_project_invoice_parts_helper(proj, date_assigned=completed_at)
+
         returned_total = 0
         for item in body.get("returns") or []:
             pp_id = item.get("projectPartId")
@@ -1235,9 +1397,15 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
             returned_total += actual
 
         proj.status = "completed"
-        proj.completed_at = normalize_jalali_date(body.get("completedAt")) or jalali_today_str()
+        proj.completed_at = completed_at
         db.session.commit()
-        return jsonify({"project": project_summary_dto(proj), "returnedTotal": returned_total})
+        return jsonify(
+            {
+                "project": project_summary_dto(proj),
+                "returnedTotal": returned_total,
+                **alloc_summary,
+            }
+        )
 
     @app.post("/api/projects/<int:project_id>/images")
     def api_add_project_image(project_id: int):
